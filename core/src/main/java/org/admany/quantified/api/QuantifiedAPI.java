@@ -1,6 +1,5 @@
 package org.admany.quantified.api;
 
-import org.admany.quantified.api.compute.GpuBackendPreference;
 import org.admany.quantified.api.interfaces.ConnectedMod;
 import org.admany.quantified.api.interfaces.ModCacheManager;
 import org.admany.quantified.api.interfaces.ModConnectionListener;
@@ -11,7 +10,6 @@ import org.admany.quantified.api.model.QuantifiedTask;
 import org.admany.quantified.api.util.ForgeMetadataUtil;
 import org.admany.quantified.api.util.ModMetadataResolver;
 import org.admany.quantified.api.parallel.ParallelCompute;
-import org.admany.quantified.core.common.gpu.backend.GpuBackendRouter;
 import org.admany.quantified.core.common.platform.QuantifiedCoreRuntime;
 import org.admany.quantified.core.common.util.ConnectedModImpl;
 import org.admany.quantified.core.compat.LegacyApiRegistry;
@@ -463,19 +461,6 @@ public final class QuantifiedAPI {
 
     public static java.util.Collection<ConnectedMod> getConnectedMods() {
         return new java.util.ArrayList<>(connectedMods.values());
-    }
-
-    public static void setGpuBackendPreference(String modId, GpuBackendPreference preference) {
-        QuantifiedHandle handle = resolveHandle(modId);
-        GpuBackendRouter.setModPreference(handle.modId(), preference);
-    }
-
-    public static GpuBackendPreference getGpuBackendPreference(String modId) {
-        if (modId == null || modId.isBlank()) {
-            QuantifiedHandle handle = getHandle();
-            return GpuBackendRouter.getModPreference(handle.modId());
-        }
-        return GpuBackendRouter.getModPreference(modId);
     }
 
     static ConnectedModImpl lookupConnectedMod(String modId) {

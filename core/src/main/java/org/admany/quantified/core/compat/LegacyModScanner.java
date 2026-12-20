@@ -25,9 +25,7 @@ public final class LegacyModScanner {
 
     private static final String[] LEGACY_BYTECODE_MARKERS = {
         "org/admany/quantified/api/TaskGraphExecutor",
-        "org/admany/quantified/api/vulkan/McDensityProgram",
-        "Lorg/admany/quantified/api/TaskGraphExecutor;",
-        "Lorg/admany/quantified/api/vulkan/McDensityProgram;"
+        "Lorg/admany/quantified/api/TaskGraphExecutor;"
     };
 
     private LegacyModScanner() {

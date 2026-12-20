@@ -6,7 +6,6 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.fml.loading.FMLPaths;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
@@ -45,7 +44,6 @@ public final class QuantifiedCoreNeoForge {
 
     private void clientSetup(final FMLClientSetupEvent event) {
         QuantifiedCoreRuntime.onClientSetup(LOGGER);
-        NeoForge.EVENT_BUS.addListener((ClientTickEvent.Pre e) -> QuantifiedCoreRuntime.onRenderTickStart(LOGGER));
     }
 
     @SubscribeEvent

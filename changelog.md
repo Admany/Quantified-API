@@ -1,5 +1,13 @@
 # Quantified API Update Changelogs 
 
+## v2.3.0
+
+- Removed GPU acceleration (Vulkan/OpenCL) entirely. The GPU backends, probes, shaders, LWJGL natives, dashboard panels, commands and config keys are gone, and all work runs on the CPU scheduler.
+- Removed the `gpu`, `dev opencl-probe` and `dev vulkan-probe` commands, the `QuantifiedOpenCL` / `QuantifiedVulkan` / `SpirvComputeProgram` APIs, the GPU backend preference methods and the GPU task flags (`gpuPreferred` / `gpuRequired`).
+- Added Minecraft 26.4 support (26.x line).
+- The omni jar is now far smaller since the embedded probe jars and platform natives are no longer packaged.
+- Version metadata now matches the release: the previous build was versioned 2.2.5 while the changelog stopped at 2.2.4.
+
 ## v2.2.4
 
 - Fixed parallel execution settings being ignored after restarting. Thread limits, queue limits, per-mod slice limits, and the failure policy now load from the config properly.

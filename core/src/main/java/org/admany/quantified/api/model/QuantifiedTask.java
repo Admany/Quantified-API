@@ -16,8 +16,6 @@ public final class QuantifiedTask<T> {
     private final boolean autoPriority;
     private final boolean threadSafe;
     private final Optional<Duration> timeout;
-    private final boolean gpuPreferred;
-    private final boolean gpuRequired;
     private final String batchKey;
 
     private QuantifiedTask(Builder<T> builder) {
@@ -28,8 +26,6 @@ public final class QuantifiedTask<T> {
         this.autoPriority = builder.autoPriority;
         this.threadSafe = builder.threadSafe;
         this.timeout = Optional.ofNullable(builder.timeout);
-        this.gpuPreferred = builder.gpuPreferred;
-        this.gpuRequired = builder.gpuRequired;
         this.batchKey = builder.batchKey;
     }
 
@@ -61,14 +57,6 @@ public final class QuantifiedTask<T> {
         return timeout;
     }
 
-    public boolean gpuPreferred() {
-        return gpuPreferred;
-    }
-
-    public boolean gpuRequired() {
-        return gpuRequired;
-    }
-
     public String batchKey() {
         return batchKey;
     }
@@ -85,8 +73,6 @@ public final class QuantifiedTask<T> {
         private boolean autoPriority = true;
         private boolean threadSafe = true;
         private Duration timeout;
-        private boolean gpuPreferred = false;
-        private boolean gpuRequired = false;
         private String batchKey;
 
         private Builder(String modId, String name, Supplier<T> work) {
@@ -130,16 +116,6 @@ public final class QuantifiedTask<T> {
 
         public Builder<T> timeout(Duration timeout) {
             this.timeout = timeout;
-            return this;
-        }
-
-        public Builder<T> gpuPreferred() {
-            this.gpuPreferred = true;
-            return this;
-        }
-
-        public Builder<T> gpuRequired() {
-            this.gpuRequired = true;
             return this;
         }
 

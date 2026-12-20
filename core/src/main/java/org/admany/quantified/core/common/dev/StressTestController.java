@@ -2,9 +2,6 @@ package org.admany.quantified.core.common.dev;
 
 import org.admany.quantified.core.common.cache.CacheManager;
 import org.admany.quantified.core.common.cache.interfaces.ThreadSafeCache;
-import org.admany.quantified.core.common.opencl.core.OpenCLManager;
-import org.admany.quantified.core.common.opencl.task.FluidAdvectionTask;
-import org.admany.quantified.core.common.opencl.task.HistogramTask;
 import org.admany.quantified.core.common.platform.QuantifiedCoreRuntime;
 
 import java.time.Duration;
@@ -50,7 +47,6 @@ public final class StressTestController {
     private static final AtomicLong networkTestPacketsSent = new AtomicLong();
     private static final AtomicLong networkTestPacketsReceived = new AtomicLong();
     private static final AtomicLong networkTestBytesTransferred = new AtomicLong();
-    private static final AtomicLong gpuTestComputationCount = new AtomicLong();
     private static final AtomicLong cpuTestComputationCount = new AtomicLong();
     private static final AtomicLong taskIdCounter = new AtomicLong(0L);
     private static volatile ThreadSafeCache<String, byte[]> stressCache;
@@ -78,7 +74,6 @@ public final class StressTestController {
         if (!enable) {
             cycleCount.set(0L);
             lastInjectionMs.set(0L);
-            gpuTestComputationCount.set(0L);
             cpuTestComputationCount.set(0L);
             networkTestPacketsSent.set(0L);
             networkTestPacketsReceived.set(0L);
@@ -122,7 +117,6 @@ public final class StressTestController {
         try {
             switch (activeProfile) {
                 case CPU_HEAVY -> injectCpuLoad();
-                case GPU_TEST -> injectGpuTestLoad();
                 case CACHE_PRESSURE -> injectCacheLoad();
                 case NETWORK_TEST -> injectNetworkLoad();
             }
@@ -132,9 +126,6 @@ public final class StressTestController {
                     DeveloperOverlayManager.TimelineEventType.STRESS_TEST,
                     "Injected synthetic load profile " + activeProfile.configKey(),
                     0,
-                    0.0,
-                    0.0,
-                    0.0,
                     QuantifiedCoreRuntime.MODID
                 ));
             }
@@ -191,10 +182,6 @@ public final class StressTestController {
 
     public static long cycleCount() {
         return cycleCount.get();
-    }
-
-    public static long gpuTestComputationCount() {
-        return gpuTestComputationCount.get();
     }
 
     public static long cpuTestComputationCount() {
@@ -338,81 +325,6 @@ public final class StressTestController {
         return CacheManager.getTotalCacheSize();
     }
 
-    private static void injectGpuTestLoad() {
-        LOGGER.fine(() -> "Starting GPU test load injection - submitting 24 GPU tasks");
-
-        // Check if GPU is available before proceeding
-        if (!OpenCLManager.isAvailable()) {
-            LOGGER.fine(() -> "GPU not available, skipping GPU test load injection");
-            return;
-        }
-
-        // Direct GPU stress test - bypass async system and flood GPU with tasks (10x CPU test scale)
-        LOGGER.fine(() -> "GPU available, proceeding with task submission");
-        for (int i = 0; i < 16; i++) { // Increased for better GPU stress
-            int[] data = RANDOM.ints(2048, 0, 2048).toArray();
-            HistogramTask histogramTask = new HistogramTask.Builder(
-                QuantifiedCoreRuntime.MODID,
-                "dev_gpu_test_histogram",
-                taskIdCounter.incrementAndGet(),
-                data
-            ).bucketCount(64).range(0, 2048).build();
-
-            // Submit directly to OpenCL without going through AsyncManager
-            try {
-                OpenCLManager.executeOnGpu(histogramTask).whenComplete((result, throwable) -> {
-                    // Task completed (success or failure)
-                    if (throwable != null) {
-                        String msg = "GPU test histogram task completed with error: " + throwable.getMessage();
-                        LOGGER.fine(() -> msg);
-                        DeveloperOverlayManager.recordApiLog("[Quantified] " + msg);
-                    } else {
-                        gpuTestComputationCount.incrementAndGet(); // Count successful GPU execution
-                        LOGGER.finest(() -> "GPU test histogram task completed successfully");
-                    }
-                });
-            } catch (Throwable t) {
-                String msg = "Failed to submit GPU test histogram task: " + t.getMessage();
-                LOGGER.fine(() -> msg);
-                DeveloperOverlayManager.recordApiLog("[Quantified] " + msg);
-            }
-        }
-
-        for (int i = 0; i < 8; i++) { // Increased for better GPU stress
-            float[][] grid = new float[32][32]; // Smaller grid for reliability
-            for (int y = 0; y < grid.length; y++) {
-                for (int x = 0; x < grid[y].length; x++) {
-                    grid[y][x] = RANDOM.nextFloat();
-                }
-            }
-            FluidAdvectionTask fluidTask = new FluidAdvectionTask.Builder(
-                QuantifiedCoreRuntime.MODID,
-                "dev_gpu_test_fluid",
-                taskIdCounter.incrementAndGet(),
-                grid
-            ).iterations(6).diffusion(0.18f).timeStep(0.1f).build(); // Simpler parameters
-
-            // Submit directly to OpenCL without going through AsyncManager
-            try {
-                OpenCLManager.executeOnGpu(fluidTask).whenComplete((result, throwable) -> {
-                    // Task completed (success or failure)
-                    if (throwable != null) {
-                        String msg = "GPU test fluid task completed with error: " + throwable.getMessage();
-                        LOGGER.fine(() -> msg);
-                        DeveloperOverlayManager.recordApiLog("[Quantified] " + msg);
-                    } else {
-                        gpuTestComputationCount.incrementAndGet(); // Count successful GPU execution
-                        LOGGER.finest(() -> "GPU test fluid task completed successfully");
-                    }
-                });
-            } catch (Throwable t) {
-                String msg = "Failed to submit GPU test fluid task: " + t.getMessage();
-                LOGGER.fine(() -> msg);
-                DeveloperOverlayManager.recordApiLog("[Quantified] " + msg);
-            }
-        }
-    }
-
     private static void injectCacheLoad() {
         ThreadSafeCache<String, byte[]> cache = stressCache();
         // Flood the cache with much more data - 200 entries per cycle with larger payloads
@@ -468,7 +380,6 @@ public final class StressTestController {
 
     public enum StressTestProfile {
         CPU_HEAVY("cpu_heavy", "CPU bound worker saturation"),
-        GPU_TEST("gpu_test", "Direct GPU stress test bypassing async system"),
         CACHE_PRESSURE("cache_pressure", "Cache thrash and eviction pressure"),
         NETWORK_TEST("network_test", "Network packet traffic generation");
 

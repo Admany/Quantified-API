@@ -9,13 +9,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.server.level.ServerPlayer;
-import org.admany.quantified.api.compute.GpuBackendPreference;
-import org.admany.quantified.api.compute.GpuBackendType;
 import org.admany.quantified.core.common.commands.QuantifiedCommandService;
-import org.admany.quantified.core.common.gpu.backend.GpuBackendRouter;
-import org.admany.quantified.core.common.gpu.backend.VulkanExecutionSupport;
-import org.admany.quantified.core.common.gpu.backend.VulkanRuntime;
-import org.admany.quantified.core.common.opencl.core.OpenCLManager;
 import org.admany.quantified.core.common.platform.QuantifiedCoreRuntime;
 import org.admany.quantified.core.common.telemetry.TelemetryService;
 import org.slf4j.Logger;
@@ -44,8 +38,7 @@ public final class QuantifiedFabricCommand26 {
                     .then(Commands.argument("state", StringArgumentType.word())
                         .executes(ctx -> webPanel(ctx.getSource(), StringArgumentType.getString(ctx, "state")))))
                 .then(Commands.literal("stats").executes(ctx -> stats(ctx.getSource())))
-                .then(Commands.literal("mods").executes(ctx -> mods(ctx.getSource())))
-                .then(Commands.literal("gpu").executes(ctx -> gpuStatus(ctx.getSource()))));
+                .then(Commands.literal("mods").executes(ctx -> mods(ctx.getSource()))));
             LOGGER.info("Quantified command tree registered for Fabric 26 bootstrap");
         } catch (Throwable t) {
             LOGGER.error("Failed to register Quantified Fabric 26 commands - skipping registration to avoid game crash", t);
@@ -115,35 +108,6 @@ public final class QuantifiedFabricCommand26 {
             String ageStr = age < 60000 ? (age / 1000) + "s ago" : (age / 60000) + "m ago";
             sendInfo(source, info.modId + " v" + info.version + " | " + status + " | Last: " + ageStr);
         }
-        return 1;
-    }
-
-    private static int gpuStatus(CommandSourceStack source) {
-        boolean vulkanBindingsPresent = VulkanRuntime.hasBindings();
-        VulkanRuntime.RuntimeMode vulkanRuntimeMode = VulkanRuntime.runtimeMode();
-        boolean vulkanRuntimeInitialized = VulkanExecutionSupport.hasExecutableRuntime();
-        boolean vulkanProbeAvailable = VulkanRuntime.isAvailable() || vulkanRuntimeMode == VulkanRuntime.RuntimeMode.ISOLATED;
-        GpuBackendType activeBackend = GpuBackendRouter.selectBackend(
-            "dashboard",
-            null,
-            true,
-            OpenCLManager.hasExecutableRuntime(),
-            true,
-            VulkanExecutionSupport.hasExecutableRuntime()
-        ).backendType();
-        GpuBackendPreference preferredBackend = GpuBackendRouter.getDefaultPreference();
-
-        sendInfo(source, "GPU Acceleration Status");
-        sendInfo(source, "Preferred: " + preferredBackend.displayLabel() + " | Active: " + backendLabel(activeBackend));
-        if (vulkanProbeAvailable) {
-            sendSuccess(source, "Vulkan: Available");
-            sendInfo(source, "Vulkan device: " + VulkanExecutionSupport.deviceName());
-            sendInfo(source, "Vulkan runtime: " + (vulkanBindingsPresent ? "Native" : "Isolated bundled") + " | "
-                + (vulkanRuntimeInitialized ? "Ready" : "Deferred until first use"));
-        } else {
-            sendWarn(source, "Vulkan: Not Available");
-        }
-        sendInfo(source, "OpenCL: " + (OpenCLManager.isAvailable() ? "Available" : "Not Available"));
         return 1;
     }
 
@@ -224,14 +188,6 @@ public final class QuantifiedFabricCommand26 {
             case "on", "true", "enable", "enabled", "1" -> true;
             case "off", "false", "disable", "disabled", "0" -> false;
             default -> throw new IllegalArgumentException("Expected on/off, true/false, enable/disable, or 1/0");
-        };
-    }
-
-    private static String backendLabel(GpuBackendType backendType) {
-        return switch (backendType) {
-            case CPU -> "CPU";
-            case OPENCL -> "OpenCL";
-            case VULKAN -> "Vulkan";
         };
     }
 }

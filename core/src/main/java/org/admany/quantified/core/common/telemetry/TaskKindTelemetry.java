@@ -29,10 +29,6 @@ public final class TaskKindTelemetry {
         record(modId, taskName, Route.PARALLEL);
     }
 
-    public static void recordGpu(String modId, String taskName) {
-        record(modId, taskName, Route.GPU_ACCEL);
-    }
-
     public static void recordBatch(String modId, String taskName, int batchSize) {
         if (batchSize <= 1) {
             return;
@@ -125,8 +121,7 @@ public final class TaskKindTelemetry {
 
     public enum Route {
         MULTITHREADING("Multithreading"),
-        PARALLEL("Parallel"),
-        GPU_ACCEL("GPU Accel");
+        PARALLEL("Parallel");
 
         public final String label;
 

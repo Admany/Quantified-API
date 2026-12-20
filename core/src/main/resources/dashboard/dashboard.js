@@ -291,28 +291,6 @@ function formatMillis(value) {
     return `${Math.round(value)} ms`;
 }
 
-function formatGpuBackendLabel(value) {
-    const backend = String(value || "CPU").toUpperCase();
-    if (backend === "VULKAN") {
-        return "VULKAN";
-    }
-    if (backend === "OPENCL") {
-        return "OpenCL";
-    }
-    return "CPU";
-}
-
-function gpuBackendPillVariant(value) {
-    const backend = String(value || "CPU").toUpperCase();
-    if (backend === "VULKAN") {
-        return "vulkan";
-    }
-    if (backend === "OPENCL") {
-        return "opencl";
-    }
-    return "cpu";
-}
-
 function normalizeLoadRatio(value) {
     const numeric = Number(value);
     if (!Number.isFinite(numeric) || numeric <= 0) {
@@ -369,9 +347,6 @@ function getHintAction(hint) {
     const message = String(hint?.message || "").toLowerCase();
     if (message.includes("queue") || message.includes("backlog")) {
         return "Reduce burst size or raise worker budget gradually.";
-    }
-    if (message.includes("vram") || message.includes("gpu")) {
-        return "Lower GPU-heavy workload or clear stale cache blocks.";
     }
     if (message.includes("cache")) {
         return "Trim cache TTL and purge cold cache groups.";
@@ -636,18 +611,6 @@ const App = () => {
             const totalCacheSize = Number(nextState?.totalCacheSize ?? 0);
             const modsCacheSizeNow = Number(nextState?.modsCacheSize ?? Math.max(0, totalCacheSize - stressCacheSize));
             const cpuSystemLoad = normalizeLoadRatio(snapshot.cpuSystemLoad ?? nextState?.cpuSystemLoad ?? 0);
-            const gpuVramBudgetBytes = Number(snapshot.gpuVramBudgetBytes ?? nextState?.gpuVramBudgetBytes ?? 0);
-            const gpuVramUsedBytes = Number(nextState?.gpuVramUsedBytes ?? snapshot.gpuVramUsedBytes ?? 0);
-            const gpuMemoryRatio =
-                gpuVramBudgetBytes > 0
-                    ? Math.max(0, Math.min(1, gpuVramUsedBytes / Math.max(1, gpuVramBudgetBytes)))
-                    : Number(snapshot.gpuMemoryUtil ?? 0);
-            const gpuVramTelemetryBytes = Number(nextState?.gpuVramUsedTelemetryBytes ?? snapshot.gpuVramUsedBytes ?? 0);
-            const gpuVramCacheBytes = Number(nextState?.gpuVramCacheBytes ?? 0);
-            const gpuVramTaskBytes = Number(nextState?.gpuVramTaskBytes ?? 0);
-            const gpuVramContextBytes = Number(
-                nextState?.gpuVramContextBytes ?? Math.max(0, gpuVramTelemetryBytes - gpuVramCacheBytes - gpuVramTaskBytes)
-            );
             const modsPacketsSent = Number(nextState?.modsPacketsSent ?? 0);
             const modsPacketsReceived = Number(nextState?.modsPacketsReceived ?? 0);
             const modsNetworkErrors = Number(nextState?.modsNetworkErrors ?? 0);
@@ -668,19 +631,10 @@ const App = () => {
                 parallelActiveSlices: Number(snapshot.parallelActiveSlices ?? 0),
                 totalWork: Number(snapshot.totalWork ?? 0),
                 cpuCompute: normalizeLoadRatio(snapshot.cpuComputeUtil ?? snapshot.cpuSystemLoad ?? 0),
-                gpuCompute: normalizePercentRatio(snapshot.gpuComputeUtil ?? 0),
-                gpuMemory: gpuMemoryRatio,
-                gpuTemperature: Number(snapshot.gpuTemperature ?? 0),
                 stressCacheSize,
                 totalCacheSize,
                 modCacheSize: modsCacheSizeNow,
                 cpuSystemLoad,
-                gpuVramBudgetBytes,
-                gpuVramUsedBytes,
-                gpuVramTelemetryBytes,
-                gpuVramCacheBytes,
-                gpuVramTaskBytes,
-                gpuVramContextBytes,
                 cacheRamBytes: Number(nextState?.cacheRamBytes ?? 0),
                 cacheDiskBytes: Number(nextState?.cacheDiskBytes ?? 0),
                 cacheEntryCount: Number(nextState?.cacheEntryCount ?? totalCacheSize),
@@ -1146,50 +1100,8 @@ const App = () => {
         }));
     }, []);
 
-    const normalizeDeviceName = useCallback((name) => {
-        return String(name || "").toLowerCase().replace(/\s+/g, " ").trim();
-    }, []);
-
-    const readGpuRuntimeState = useCallback(async () => {
-        const deadline = Date.now() + 6500;
-        let lastState = null;
-        const resolveGpuReason = (runtimeState) => {
-            const backend = String(runtimeState?.activeGpuBackend || "CPU").toUpperCase();
-            const preferred = String(runtimeState?.configuredGpuBackendPreference || "").toUpperCase();
-            if (backend === "VULKAN") {
-                return runtimeState?.vulkanFailureReason || "";
-            }
-            if (preferred.includes("VULKAN") && runtimeState?.vulkanFailureReason) {
-                return runtimeState.vulkanFailureReason;
-            }
-            return runtimeState?.openclFailureReason || runtimeState?.vulkanFailureReason || "";
-        };
-        while (Date.now() < deadline) {
-            const nextState = await fetchJson("/api/v1/dashboard/state");
-            lastState = nextState;
-            const backend = String(nextState.activeGpuBackend || "CPU").toUpperCase();
-            const deviceName = nextState.activeGpuDeviceName || nextState.vulkanDeviceName || nextState.openclDeviceName || "";
-            if (backend !== "CPU" || !nextState.enableGpuAcceleration) {
-                return {
-                    backend,
-                    deviceName,
-                    reason: resolveGpuReason(nextState),
-                };
-            }
-            await new Promise((resolve) => setTimeout(resolve, 700));
-        }
-        return {
-            backend: String(lastState?.activeGpuBackend || "CPU").toUpperCase(),
-            deviceName: lastState?.activeGpuDeviceName || lastState?.vulkanDeviceName || lastState?.openclDeviceName || "",
-            reason: resolveGpuReason(lastState),
-        };
-    }, []);
 
     const applyConfigUpdate = useCallback(async (key, value, options = {}) => {
-        const isGpu = ["preferredGpuBackend", "vulkanDeviceId", "openclDeviceId", "enableGpuAcceleration"].includes(key);
-        if (isGpu) {
-            pushToast("Applying GPU change...", "info", 2600);
-        }
         try {
             await fetchJson("/api/v1/config", {
                 method: "POST",
@@ -1202,23 +1114,14 @@ const App = () => {
                 delete next[key];
                 return next;
             });
-            if (isGpu) {
-                const runtime = await readGpuRuntimeState();
-                const backendLabel = formatGpuBackendLabel(runtime.backend);
-                const deviceSuffix = runtime.deviceName ? ` on ${runtime.deviceName}` : "";
-                const detail = runtime.reason ? ` (${runtime.reason})` : "";
-                const tone = runtime.backend === "CPU" ? "info" : "success";
-                pushToast(`GPU config applied - active backend ${backendLabel}${deviceSuffix}${detail}.`, tone, 4600);
-            } else {
-                pushToast("Change applied", "success");
-            }
+            pushToast("Change applied", "success");
             setError(null);
         } catch (err) {
             console.error(err);
             setError(err.message || "Failed to apply config change");
             pushToast("Change failed", "error", 3200);
         }
-    }, [pushToast, readGpuRuntimeState, updateConfigGroupValue]);
+    }, [pushToast, updateConfigGroupValue]);
 
     const scheduleConfigUpdate = useCallback((key, value, options = {}) => {
         const timers = configSaveTimers.current;
@@ -1258,25 +1161,11 @@ const App = () => {
     const parallelActiveSlices = Number(snapshot.parallelActiveSlices ?? 0);
     const totalWork = Number(snapshot.totalWork ?? (queueDepth + parallelActiveSlices));
     const queueWarning = queueThreshold * 0.7;
-    const gpuCompute = normalizePercentRatio(snapshot.gpuComputeUtil ?? 0);
-    const gpuMemory = Number(snapshot.gpuMemoryUtil ?? 0);
-    const gpuTemperature = Number(snapshot.gpuTemperature ?? state?.systemInfo?.gpuTemperature ?? 0);
-    const activeGpuBackend = String(state?.activeGpuBackend ?? "CPU").toUpperCase();
-    const activeGpuDeviceName = state?.activeGpuDeviceName || state?.vulkanDeviceName || state?.openclDeviceName || "";
-    const activeGpuBackendLabel = formatGpuBackendLabel(activeGpuBackend);
-    const activeGpuBackendVariant = gpuBackendPillVariant(activeGpuBackend);
     const cpuSystemLoad = normalizeLoadRatio(snapshot.cpuSystemLoad ?? state?.cpuSystemLoad ?? 0);
     const schedulerRate = Number(snapshot.schedulerExecRate ?? 0);
     const ramCacheBytes = Number(state?.cacheRamBytes ?? 0);
     const diskCacheBytes = Number(state?.cacheDiskBytes ?? 0);
     const cacheEntryCount = Number(state?.cacheEntryCount ?? 0);
-    const vramUsedBytes = Number(state?.gpuVramUsedBytes ?? snapshot.gpuVramUsedBytes ?? 0);
-    const vramBudgetBytes = Number(state?.gpuVramBudgetBytes ?? snapshot.gpuVramBudgetBytes ?? 0);
-    const vramTelemetryBytes = Number(state?.gpuVramUsedTelemetryBytes ?? snapshot.gpuVramUsedBytes ?? 0);
-    const vramCacheBytes = Number(state?.gpuVramCacheBytes ?? 0);
-    const vramTaskBytes = Number(state?.gpuVramTaskBytes ?? 0);
-    const vramContextBytes = Number(state?.gpuVramContextBytes ?? Math.max(0, vramTelemetryBytes - vramCacheBytes - vramTaskBytes));
-    const vramRatio = vramBudgetBytes > 0 ? Math.min(1, vramUsedBytes / Math.max(1, vramBudgetBytes)) : gpuMemory;
     const networkErrors = Number(state?.modsNetworkErrors ?? 0) + Number(state?.stressNetworkErrors ?? 0);
     const networkPackets = Number(state?.modsPacketsSent ?? 0) + Number(state?.stressPacketsSent ?? 0);
     const stressCacheSize = Number(state?.stressCacheSize ?? 0);
@@ -1285,26 +1174,6 @@ const App = () => {
     const hints = state?.hints ?? [];
     const spotlight = state?.spotlight ?? [];
     const systemInfo = state?.systemInfo ?? {};
-    const gpuList = Array.isArray(systemInfo.gpuList) ? systemInfo.gpuList : [];
-    const gpuInventory = useMemo(() => {
-        if (!gpuList.length) return [];
-        const classified = gpuList.map((gpu) => {
-            const vendor = String(gpu.vendor || "").toLowerCase();
-            const vram = Number(gpu.vramBytes || 0);
-            const integrated = vendor.includes("intel") || vram <= 0;
-            return {
-                ...gpu,
-                integrated,
-                typeLabel: integrated ? "Integrated" : "Dedicated",
-                sortKey: integrated ? 0 : 1,
-            };
-        });
-        classified.sort((a, b) => {
-            if (a.sortKey !== b.sortKey) return a.sortKey - b.sortKey;
-            return Number(b.vramBytes || 0) - Number(a.vramBytes || 0);
-        });
-        return classified;
-    }, [gpuList]);
     const storageVolumes = Array.isArray(systemInfo.storage) ? systemInfo.storage : [];
     const physicalDisks = Array.isArray(systemInfo.physicalDisks) ? systemInfo.physicalDisks : [];
     const logs = (state?.apiLogs || []).slice(-300);
@@ -1329,8 +1198,6 @@ const App = () => {
         };
 
         const queueVariant = variantFor(totalWork, queueWarning, queueThreshold);
-        const gpuVariant = variantFor(gpuCompute, 0.75, 0.9);
-            const memoryVariant = variantFor(vramRatio, 0.8, 0.95);
         const cpuVariant = variantFor(cpuSystemLoad, 0.65, 0.85);
         const cacheVariant = variantFor(diskCacheBytes / Math.max(1, ramCacheBytes + diskCacheBytes), 0.5, 0.75);
         const networkVariant = variantFor(networkErrors / Math.max(1, networkPackets || 1), 0.02, 0.05);
@@ -1351,15 +1218,6 @@ const App = () => {
                     ? `${formatNumber(queueDepth)} tasks / ${formatNumber(parallelActiveSlices)} slices`
                     : `${formatNumber(queueDepth)} tasks`,
                 message: `Soft limit ${formatNumber(queueThreshold)} total work units before throttling`,
-            },
-            {
-                label: "GPU",
-                badge: formatTemperature(gpuTemperature),
-                variant: gpuVariant === "ok" ? memoryVariant : gpuVariant,
-                detail: `${activeGpuBackendLabel} • ${formatPercent(gpuCompute)} compute`,
-                message: activeGpuDeviceName
-                    ? `${activeGpuDeviceName} • API VRAM ${formatPercent(vramRatio)} of ${formatBytes(vramBudgetBytes || 0)}`
-                    : `API VRAM ${formatPercent(vramRatio)} of ${formatBytes(vramBudgetBytes || 0)}`,
             },
             {
                 label: "CPU",
@@ -1390,10 +1248,6 @@ const App = () => {
         totalWork,
         queueWarning,
         queueThreshold,
-        gpuCompute,
-        gpuTemperature,
-        vramRatio,
-        vramBudgetBytes,
         cpuSystemLoad,
         schedulerRate,
         cacheEntryCount,
@@ -1408,38 +1262,23 @@ const App = () => {
     const historySeries = useMemo(() => {
         const queueSeries = history.map((entry) => Number(entry.queueDepth ?? 0));
         const cpuSeries = history.map((entry) => normalizeLoadRatio(entry.cpuSystemLoad ?? entry.cpuCompute ?? 0));
-        const gpuComputeSeries = history.map((entry) => Number(entry.gpuCompute ?? 0));
-        const gpuMemorySeries = history.map((entry) => Number(entry.gpuMemory ?? 0));
         const cacheRamSeries = history.map((entry) => Number(entry.cacheRamBytes ?? 0) / (1024 * 1024 * 1024));
         const cacheDiskSeries = history.map((entry) => Number(entry.cacheDiskBytes ?? 0) / (1024 * 1024 * 1024));
-        const vramSeries = history.map((entry) => Number(entry.gpuVramUsedBytes ?? 0) / (1024 * 1024 * 1024));
-        const vramBudgetSeries = history.map((entry) => Number(entry.gpuVramBudgetBytes ?? 0) / (1024 * 1024 * 1024));
-        const gpuTempSeries = history.map((entry) => Number(entry.gpuTemperature ?? 0));
 
         const withFallback = (series, fallbackValue = 0) => (series.length ? series : [fallbackValue]);
 
         return {
             queue: withFallback(queueSeries, queueDepth),
             cpu: withFallback(cpuSeries, cpuSystemLoad),
-            gpuCompute: withFallback(gpuComputeSeries, gpuCompute),
-            gpuMemory: withFallback(gpuMemorySeries, gpuMemory),
             cacheRam: withFallback(cacheRamSeries, ramCacheBytes / (1024 * 1024 * 1024)),
             cacheDisk: withFallback(cacheDiskSeries, diskCacheBytes / (1024 * 1024 * 1024)),
-            vram: withFallback(vramSeries, vramUsedBytes / (1024 * 1024 * 1024)),
-            vramBudget: withFallback(vramBudgetSeries, vramBudgetBytes / (1024 * 1024 * 1024)),
-            gpuTemp: withFallback(gpuTempSeries, gpuTemperature),
         };
     }, [
         history,
         queueDepth,
         cpuSystemLoad,
-        gpuCompute,
-        gpuMemory,
         ramCacheBytes,
         diskCacheBytes,
-        vramUsedBytes,
-        vramBudgetBytes,
-        gpuTemperature,
     ]);
 
     const modResourceList = useMemo(() => {
@@ -1448,7 +1287,7 @@ const App = () => {
         }
         const modsWithTotals = resourceData.mods.map((mod) => ({
             ...mod,
-            totalBytes: Number(mod.ramBytes ?? 0) + Number(mod.diskBytes ?? 0) + Number(mod.peakVramBytes ?? 0),
+            totalBytes: Number(mod.ramBytes ?? 0) + Number(mod.diskBytes ?? 0),
         }));
         modsWithTotals.sort((a, b) => b.totalBytes - a.totalBytes || Number(b.queueDepth ?? 0) - Number(a.queueDepth ?? 0));
         return modsWithTotals;
@@ -1461,7 +1300,6 @@ const App = () => {
     const modMetricRows = modMetrics?.mods ?? [];
     const modMetricTasks = modMetrics?.tasks ?? [];
     const resourceSummary = resourceData?.summary ?? null;
-    const vulkanResidency = resourceSummary?.vulkanResidency ?? state?.vulkanResidency ?? null;
     const selectedCount = selectedFilePayload.length;
     const modColorMap = useMemo(
         () => ({
@@ -1525,12 +1363,6 @@ const App = () => {
                 max: Math.max(1, Number(ramCacheBytes) + Number(diskCacheBytes)),
                 summary: formatBytes(diskCacheBytes),
             },
-            {
-                label: "VRAM",
-                value: Number(vramUsedBytes),
-                max: Math.max(1, Number(vramBudgetBytes) || Number(vramUsedBytes)),
-                summary: `${formatBytes(vramUsedBytes)} / ${formatBytes(vramBudgetBytes || 0)}`,
-            },
         ];
 
         return html`<section className="view overview-view">
@@ -1545,17 +1377,6 @@ const App = () => {
                             <p className="kpi-label">Queue</p>
                             <h3>${formatNumber(queueDepth)}</h3>
                             <span>Threshold ${formatNumber(queueThreshold)}</span>
-                        </div>
-                        <div className="card kpi-card">
-                            <div className="kpi-head-row">
-                                <p className="kpi-label">GPU Compute</p>
-                                <${StatusPill} label=${activeGpuBackendLabel} variant=${activeGpuBackendVariant} />
-                            </div>
-                            <h3>${formatPercent(gpuCompute)}</h3>
-                            <div className="kpi-meta-stack">
-                                <span>${activeGpuDeviceName || "No active GPU device"}</span>
-                                <span>VRAM ${formatPercent(vramRatio)}</span>
-                            </div>
                         </div>
                         <div className="card kpi-card">
                             <p className="kpi-label">Scheduler</p>
@@ -1582,20 +1403,18 @@ const App = () => {
                                 />
                             </div>
                         </${Card}>
-                        <${Card} title="Cache Usage" actions=${html`<span className="card-note">RAM / Disk / VRAM</span>`}>
+                        <${Card} title="Cache Usage" actions=${html`<span className="card-note">RAM / Disk</span>`}>
                             <div className="chart-pane">
                                 <${MultiLineChart}
                                     series=${[
                                         { values: historySeries.cacheRam, color: "#2f3f58" },
                                         { values: historySeries.cacheDisk, color: "#6f7f95" },
-                                        { values: historySeries.vram, color: "#9aa8bb" },
                                     ]}
                                 />
                             </div>
                             <div className="chart-legend clear-legend">
                                 <span><strong>Dark line:</strong> RAM cache usage (GB)</span>
                                 <span><strong>Mid line:</strong> Disk cache usage (GB)</span>
-                                <span><strong>Light line:</strong> VRAM usage (GB)</span>
                             </div>
                         </${Card}>
                     </div>
@@ -1606,7 +1425,7 @@ const App = () => {
                     >
                         <div className="table-scroll">
                             <table className="data-table">
-                                <thead><tr><th>Category</th><th>Activity</th><th>Date</th><th>Status</th><th>Queue</th></tr></thead>
+                                <thead><tr><th>Category</th><th>Activity</th><th>Date</th><th>Queue</th></tr></thead>
                                 <tbody>
                                     ${filteredEvents.length
                                         ? filteredEvents.map(
@@ -1614,11 +1433,10 @@ const App = () => {
                                                   <td>${event.type || "-"}</td>
                                                   <td>${event.message || "-"}</td>
                                                   <td>${formatTime(event.timestamp)}</td>
-                                                  <td><${StatusPill} label=${formatPercent(normalizePercentRatio(event.gpuComputeUtil ?? 0))} variant=${normalizePercentRatio(event.gpuComputeUtil ?? 0) > 0.8 ? "warn" : "ok"} /></td>
                                                   <td>${formatNumber(event.queueDepth ?? 0)}</td>
                                               </tr>`
                                           )
-                                        : html`<tr><td colspan="5"><p className="text-muted">No matching recent activity.</p></td></tr>`}
+                                        : html`<tr><td colspan="4"><p className="text-muted">No matching recent activity.</p></td></tr>`}
                                 </tbody>
                             </table>
                         </div>
@@ -1678,43 +1496,9 @@ const App = () => {
                       value: formatNumber(resourceSummary.queueDepth ?? 0),
                       sub: `Warn @ ${formatNumber(queueThreshold)}`,
                   },
-                    {
-                      label: "API VRAM (telemetry)",
-                      value: `${formatBytes(resourceSummary.vramUsedBytes ?? 0)} / ${formatBytes(resourceSummary.vramBudgetBytes ?? 0)}`,
-                      sub: formatPercent((resourceSummary.vramUsedBytes || 0) / Math.max(1, resourceSummary.vramBudgetBytes || 1)),
-                    },
                   { label: "RAM Cache", value: formatBytes(resourceSummary.cacheRamBytes ?? 0), sub: "Heap usage" },
                   { label: "Disk Cache", value: formatBytes(resourceSummary.cacheDiskBytes ?? 0), sub: "Persistent usage" },
                 ]
-            : [];
-        const residencyMetrics = vulkanResidency?.available
-            ? [
-                  {
-                      label: "Reserved",
-                      value: formatBytes(vulkanResidency.reservedBytes ?? 0),
-                      sub: `Allocator reserve • ${formatPercent(normalizePercentRatio((vulkanResidency.reservedBytes || 0) / Math.max(1, vulkanResidency.hardLimitBytes || 1)))} of hard limit`,
-                  },
-                  {
-                      label: "Allocator Slabs",
-                      value: formatNumber(vulkanResidency.slabCount ?? 0),
-                      sub: "Preallocated GPU memory blocks",
-                  },
-                  {
-                      label: "Workspace Payload",
-                      value: formatBytes(vulkanResidency.workspacePoolBytes ?? 0),
-                      sub: `${formatNumber(vulkanResidency.workspacePoolCount ?? 0)} workspace pools`,
-                  },
-                  {
-                      label: "Trimmed",
-                      value: formatBytes(vulkanResidency.trimmedBytes ?? 0),
-                      sub: `${formatNumber(vulkanResidency.trimEvents ?? 0)} trim events`,
-                  },
-                  {
-                      label: "Pressure",
-                      value: formatNumber(vulkanResidency.pressureRejects ?? 0),
-                      sub: `${formatNumber(vulkanResidency.pressureCooldownHits ?? 0)} cooldown hits`,
-                  },
-              ]
             : [];
         const modNameById = new Map(
             (resourceData?.mods ?? []).map((mod) => [mod.modId, mod.displayName || mod.modId])
@@ -1792,7 +1576,6 @@ const App = () => {
                     : html`<p className="text-muted">Loading resource telemetry...</p>`}
                 <div className="resource-controls">
                     <button className="btn btn-primary" disabled=${resourceBusy} onClick=${() => flushResourceTarget("ram")}>Flush RAM</button>
-                    <button className="btn btn-primary" disabled=${resourceBusy} onClick=${() => flushResourceTarget("vram")}>Flush VRAM</button>
                     <button className="btn btn-secondary" disabled=${resourceBusy} onClick=${clearStressCache}>Clear Stress Cache</button>
                     <button className="btn btn-danger" disabled=${resourceBusy || !diskFiles.length} onClick=${clearDiskCache}>Clear Disk Cache</button>
                 </div>
@@ -1805,7 +1588,7 @@ const App = () => {
                                   <table className="data-table">
                                       <thead>
                                           <tr>
-                                              <th>Mod</th><th>Queue</th><th>RAM</th><th>VRAM (peak)</th><th>Disk</th><th>Status</th><th>Actions</th>
+                                              <th>Mod</th><th>Queue</th><th>RAM</th><th>Disk</th><th>Status</th><th>Actions</th>
                                           </tr>
                                       </thead>
                                       <tbody>
@@ -1814,7 +1597,6 @@ const App = () => {
                                                   <td><div className="stacked"><strong>${mod.displayName || mod.modId}</strong><span className="text-muted">${mod.modId}</span></div></td>
                                                   <td>${formatNumber(mod.queueDepth ?? 0)}</td>
                                                   <td>${formatBytes(mod.ramBytes ?? 0)}</td>
-                                                  <td>${formatBytes(mod.peakVramBytes ?? 0)}</td>
                                                   <td>${formatBytes(mod.diskBytes ?? 0)}</td>
                                                   <td><${StatusPill} label=${mod.online ? (mod.active ? "Active" : "Idle") : "Offline"} variant=${mod.online ? (mod.active ? "ok" : "warn") : "error"} /></td>
                                                   <td><button className="btn btn-ghost" disabled=${resourceBusy} onClick=${() => purgeModCache(mod.modId)}>Purge Cache</button></td>
@@ -1824,38 +1606,6 @@ const App = () => {
                                   </table>
                               </div>`
                             : html`<p className="text-muted">No mods reported resource usage yet.</p>`}
-                    </${Card}>
-                    <${Card}
-                        title="Vulkan Residency"
-                        actions=${html`<span className="card-note">${vulkanResidency?.available ? "Live runtime" : "Not active"}</span>`}
-                    >
-                        ${vulkanResidency?.available
-                            ? html`
-                                  <p className="text-muted">
-                                      Reserved VRAM is allocator-owned memory held by Quantified API. Workspace payload is only the live pooled dispatch footprint,
-                                      so it can stay tiny while reserved memory remains much larger due to slab allocation.
-                                  </p>
-                                  <div className="metrics-row">
-                                      ${residencyMetrics.map((metric, idx) => html`<${Metric} key=${idx} label=${metric.label} value=${metric.value} sub=${metric.sub} />`)}
-                                  </div>
-                                  <div className="table-scroll">
-                                      <table className="data-table">
-                                          <tbody>
-                                              <tr><th>Soft Limit</th><td>${formatBytes(vulkanResidency.softLimitBytes ?? 0)}</td></tr>
-                                              <tr><th>Hard Limit</th><td>${formatBytes(vulkanResidency.hardLimitBytes ?? 0)}</td></tr>
-                                              <tr><th>Allocator Slabs</th><td>${formatNumber(vulkanResidency.slabCount ?? 0)}</td></tr>
-                                              <tr><th>Workspace Pools</th><td>${formatNumber(vulkanResidency.workspacePoolCount ?? 0)}</td></tr>
-                                              <tr><th>Workspace Payload Bytes</th><td>${formatBytes(vulkanResidency.workspacePoolBytes ?? 0)}</td></tr>
-                                              <tr><th>Trimmed Workspace Bytes</th><td>${formatBytes(vulkanResidency.trimmedWorkspaceBytes ?? 0)}</td></tr>
-                                              <tr><th>Trimmed Slab Bytes</th><td>${formatBytes(vulkanResidency.trimmedSlabBytes ?? 0)}</td></tr>
-                                              <tr><th>Trimmed Slabs</th><td>${formatNumber(vulkanResidency.trimmedSlabs ?? 0)}</td></tr>
-                                              <tr><th>Pressure Cooldowns</th><td>${formatNumber(vulkanResidency.pressureCooldowns ?? 0)}</td></tr>
-                                              <tr><th>Cooldown Active</th><td>${vulkanResidency.cooldownActive ? `Yes • ${formatMillis(vulkanResidency.cooldownRemainingMs ?? 0)}` : "No"}</td></tr>
-                                          </tbody>
-                                      </table>
-                                  </div>
-                              `
-                            : html`<p className="text-muted">Vulkan residency metrics appear when the in-process Vulkan runtime is active.</p>`}
                     </${Card}>
                     <${Card}
                         title="Disk Cache Manager"
@@ -1922,14 +1672,12 @@ const App = () => {
                                 series=${[
                                     { values: historySeries.cacheRam, color: "#2b3446" },
                                     { values: historySeries.cacheDisk, color: "#64748b" },
-                                    { values: historySeries.vram, color: "#9ca3af" },
                                 ]}
                             />
                         </div>
                         <div className="chart-legend clear-legend">
                             <span><strong>Dark line:</strong> RAM cache usage (GB)</span>
                             <span><strong>Mid line:</strong> Disk cache usage (GB)</span>
-                            <span><strong>Light line:</strong> VRAM usage (GB)</span>
                         </div>
                     </${Card}>
                 </div>
@@ -1955,7 +1703,6 @@ const App = () => {
                 <div className="tab-kpi"><span>Mods tracked</span><strong>${formatNumber(modMetricSummary?.modsTracked ?? 0)}</strong></div>
                 <div className="tab-kpi"><span>Task events</span><strong>${formatNumber(modMetricSummary?.taskEvents ?? 0)}</strong></div>
                 <div className="tab-kpi"><span>Cache requests</span><strong>${formatNumber(modMetricSummary?.cacheRequests ?? 0)}</strong></div>
-                <div className="tab-kpi"><span>GPU share</span><strong>${formatPercent(modMetricSummary?.gpuShare ?? 0)}</strong></div>
             </div>
             <div className="tab-layout mod-metrics-layout">
                 <div className="tab-col">
@@ -1967,7 +1714,7 @@ const App = () => {
                             <table className="data-table">
                                 <thead>
                                     <tr>
-                                        <th>Mod</th><th>Tasks</th><th>GPU</th><th>Parallel</th><th>Cache</th><th>Hit Rate</th><th>Batch Avg</th><th>Status</th>
+                                        <th>Mod</th><th>Tasks</th><th>Parallel</th><th>Cache</th><th>Hit Rate</th><th>Batch Avg</th><th>Status</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -1975,7 +1722,6 @@ const App = () => {
                                         ? sortedMods.map((mod) => html`<tr key=${mod.modId}>
                                             <td><div className="stacked"><strong>${mod.displayName || mod.modId}</strong><span className="text-muted">${mod.modId}</span></div></td>
                                             <td>${formatNumber(mod.taskEvents ?? 0)}</td>
-                                            <td>${formatNumber(mod.gpuEvents ?? 0)}</td>
                                             <td>${formatNumber(mod.parallelEvents ?? 0)}</td>
                                             <td>
                                                 <div className="stacked">
@@ -2010,7 +1756,7 @@ const App = () => {
                                         ? topTasks.map((task, idx) => html`<tr key=${idx}>
                                             <td><div className="stacked"><strong>${task.displayName || task.modId}</strong><span className="text-muted">${task.modId}</span></div></td>
                                             <td>${task.taskName}</td>
-                                            <td><${StatusPill} label=${task.route || "Unknown"} variant=${String(task.route || "").includes("GPU") ? "vulkan" : "ok"} /></td>
+                                            <td><${StatusPill} label=${task.route || "Unknown"} variant="ok" /></td>
                                             <td>${formatNumber(task.count ?? 0)}</td>
                                             <td>${formatDecimal(task.batchAvg ?? 0, 1)} <span className="text-muted">max ${formatNumber(task.batchMax ?? 0)}</span></td>
                                             <td>${formatTime(task.lastSeenMs)}</td>
@@ -2053,7 +1799,6 @@ const App = () => {
                 <div className="tab-kpi"><span>Timeline events</span><strong>${formatNumber(timelineEvents.length)}</strong></div>
                 <div className="tab-kpi"><span>Log lines</span><strong>${formatNumber(logs.length)}</strong></div>
                 <div className="tab-kpi"><span>Queue now</span><strong>${formatNumber(queueDepth)}</strong></div>
-                <div className="tab-kpi"><span>GPU now</span><strong>${formatPercent(gpuCompute)}</strong></div>
             </div>
             <div className="tab-layout logs-layout">
                 <${Card}
@@ -2076,7 +1821,6 @@ const App = () => {
                                       <p>${event.message}</p>
                                       <div className="timeline-meta">
                                           <span>Queue ${formatNumber(event.queueDepth ?? 0)}</span>
-                                          <span>GPU ${formatPercent(normalizePercentRatio(event.gpuComputeUtil))}</span>
                                       </div>
                                   </div>`
                               )
@@ -2103,7 +1847,6 @@ const App = () => {
             </div>
             <div className="tab-kpi-row">
                 <div className="tab-kpi"><span>Stress cycles</span><strong>${formatNumber(state?.stressTestCycleCount ?? 0)}</strong></div>
-                <div className="tab-kpi"><span>GPU tests</span><strong>${formatNumber(state?.gpuTestComputationCount ?? 0)}</strong></div>
                 <div className="tab-kpi"><span>CPU tests</span><strong>${formatNumber(state?.cpuTestComputationCount ?? 0)}</strong></div>
                 <div className="tab-kpi"><span>Profile</span><strong>${selectedProfileLabel || "Default"}</strong></div>
             </div>
@@ -2136,10 +1879,6 @@ const App = () => {
                         <div className="stress-stat">
                             <span>Total runs</span>
                             <strong>${formatNumber(state?.stressTestCycleCount ?? 0)}</strong>
-                        </div>
-                        <div className="stress-stat">
-                            <span>GPU jobs</span>
-                            <strong>${formatNumber(state?.gpuTestComputationCount ?? 0)}</strong>
                         </div>
                         <div className="stress-stat">
                             <span>CPU jobs</span>
@@ -2233,12 +1972,7 @@ const App = () => {
                         value=${value ?? ""}
                         onChange=${(event) => {
                             const nextValue = event.target.value;
-                            const selected = mergedOptions.find((option) => option.value === nextValue);
-                            const expectedDeviceName =
-                                field.key === "openclDeviceId" && selected && nextValue !== "auto"
-                                    ? String(selected.label || "").split(" (")[0].trim()
-                                    : "";
-                            updateConfigValue(field.key, originalValue, nextValue, { delay: 0, expectedDeviceName });
+                            updateConfigValue(field.key, originalValue, nextValue, { delay: 0 });
                         }}
                     >
                         ${mergedOptions.map((option) => html`<option value=${option.value}>${option.label}</option>`)}
@@ -2348,7 +2082,6 @@ const App = () => {
                     <ul className="system-list">
                         <li><span>Operating System</span><strong>${systemInfo.os || "-"}</strong></li>
                         <li><span>CPU</span><strong>${systemInfo.cpu || "-"}</strong></li>
-                        <li><span>GPU</span><strong>${systemInfo.gpu || "-"}</strong></li>
                         <li><span>RAM</span><strong>${systemInfo.ram || "-"}</strong></li>
                     </ul>
                 </${Card}>
@@ -2390,22 +2123,6 @@ const App = () => {
                 </${Card}>
             </div>
             <div className="card-grid two">
-                <${Card} title="GPU Inventory">
-                    ${gpuInventory.length
-                        ? html`<div className="list">
-                              ${gpuInventory.map(
-                                  (gpu, idx) => html`<div className="list-row" key=${idx}>
-                                        <div>
-                                            <strong>GPU ${idx} (${gpu.typeLabel})</strong>
-                                            <div>${gpu.name}</div>
-                                            <div className="text-muted">${gpu.vendor}</div>
-                                        </div>
-                                        <span>${formatBytes(gpu.vramBytes || 0)}</span>
-                                    </div>`
-                                )}
-                            </div>`
-                        : html`<p className="text-muted">GPU inventory not reported by OSHI.</p>`}
-                </${Card}>
                 <${Card} title="Storage">
                     ${storageVolumes.length
                         ? html`<div className="list">
@@ -2442,20 +2159,6 @@ const App = () => {
                 </${Card}>
             </div>
             <div className="card-grid two">
-                <${Card} title="VRAM Trend">
-                    <div className="chart-pane">
-                        <${MultiLineChart}
-                            series=${[
-                                { values: historySeries.vram, color: "#2b3446" },
-                                { values: historySeries.vramBudget, color: "#8a94a9" },
-                            ]}
-                        />
-                    </div>
-                    <div className="chart-legend clear-legend">
-                        <span><strong>Dark line:</strong> API VRAM used (GB)</span>
-                        <span><strong>Light line:</strong> VRAM budget (GB)</span>
-                    </div>
-                </${Card}>
                 <${Card} title="Cache Trend">
                     <div className="chart-pane">
                         <${MultiLineChart}

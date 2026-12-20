@@ -32,7 +32,6 @@ public final class QuantifiedCoreFabricWide implements ModInitializer {
     }
 
     private static void startMid() {
-        org.admany.quantified.core.common.util.LwjglRuntimeTuning.ensureConfigured();
         FabricLoader loader = FabricLoader.getInstance();
         QuantifiedCoreRuntime.bootstrap(
             LOGGER,

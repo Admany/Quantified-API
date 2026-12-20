@@ -18,13 +18,11 @@ public final class QuantifiedCoreForge {
     private static final Logger LOGGER = LoggerFactory.getLogger(QuantifiedCoreForge.class);
 
     public QuantifiedCoreForge(FMLJavaModLoadingContext context) {
-        org.admany.quantified.core.common.util.LwjglRuntimeTuning.ensureConfigured();
         installBootstrap(context);
     }
 
     @SuppressWarnings("removal")
     public QuantifiedCoreForge() {
-        org.admany.quantified.core.common.util.LwjglRuntimeTuning.ensureConfigured();
         installBootstrap(FMLJavaModLoadingContext.get());
     }
 

@@ -11,16 +11,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.server.level.ServerPlayer;
-import org.admany.quantified.api.compute.GpuBackendPreference;
-import org.admany.quantified.api.compute.GpuBackendType;
 import org.admany.quantified.core.common.commands.QuantifiedCommandService;
 import org.admany.quantified.core.common.config.MultithreadingConfig;
-import org.admany.quantified.core.common.gpu.backend.GpuBackendRouter;
-import org.admany.quantified.core.common.gpu.backend.VulkanExecutionSupport;
-import org.admany.quantified.core.common.gpu.backend.VulkanRuntime;
-import org.admany.quantified.core.common.opencl.core.OpenCLManager;
-import org.admany.quantified.core.common.opencl.core.OpenCLRuntime;
-import org.admany.quantified.core.common.opencl.gpu.HardwareDetector;
 import org.admany.quantified.core.common.platform.QuantifiedCoreRuntime;
 import org.admany.quantified.core.common.telemetry.TelemetryService;
 import org.slf4j.Logger;
@@ -50,8 +42,7 @@ public final class QuantifiedFabricCommand {
                     .then(argument("state")
                         .executes(ctx -> webPanel(ctx.getSource(), StringArgumentType.getString(ctx, "state")))))
                 .then(literal("stats").executes(ctx -> stats(ctx.getSource())))
-                .then(literal("mods").executes(ctx -> mods(ctx.getSource())))
-                .then(literal("gpu").executes(ctx -> gpuStatus(ctx.getSource())));
+                .then(literal("mods").executes(ctx -> mods(ctx.getSource())));
             dispatcher.register((LiteralArgumentBuilder) root);
         } catch (Throwable t) {
             LOGGER.error("Failed to register Quantified Fabric commands - skipping registration to avoid game crash", t);
@@ -188,58 +179,6 @@ public final class QuantifiedFabricCommand {
         return 1;
     }
 
-    private static int gpuStatus(CommandSourceStack source) {
-        OpenCLManager.RuntimeStatus openclStatus = OpenCLManager.runtimeStatus();
-        OpenCLRuntime.ProbeSnapshot openclProbeSnapshot = OpenCLRuntime.probeSnapshot();
-        boolean vulkanBindingsPresent = VulkanRuntime.hasBindings();
-        boolean vulkanRuntimeInitialized = VulkanExecutionSupport.hasExecutableRuntime();
-        boolean vulkanProbeRuntimePresent = VulkanRuntime.hasProbeRuntime();
-        VulkanRuntime.AvailabilitySnapshot vulkanSnapshot = VulkanRuntime.snapshot();
-        boolean vulkanHardwareDetected = !vulkanSnapshot.devices().isEmpty();
-        boolean vulkanProbeAvailable = VulkanRuntime.isAvailable() || VulkanRuntime.runtimeMode() == VulkanRuntime.RuntimeMode.ISOLATED;
-        GpuBackendType activeBackend = GpuBackendRouter.selectBackend(
-            "dashboard",
-            null,
-            true,
-            OpenCLManager.hasExecutableRuntime(),
-            true,
-            VulkanExecutionSupport.hasExecutableRuntime()
-        ).backendType();
-        GpuBackendPreference preferredBackend = GpuBackendRouter.getDefaultPreference();
-
-        sendInfo(source, "GPU Acceleration Status");
-        sendInfo(source, "Preferred: " + preferredBackend.displayLabel() + " | Active: " + backendLabel(activeBackend));
-        if (vulkanProbeAvailable) {
-            sendSuccess(source, "Vulkan: Available");
-            sendInfo(source, "Vulkan device: " + VulkanExecutionSupport.deviceName());
-            sendInfo(source, "Vulkan runtime: " + (vulkanRuntimeInitialized ? "Initialized" : "Deferred until first use"));
-        } else if (vulkanHardwareDetected) {
-            VulkanRuntime.ProbeDeviceInfo device = vulkanSnapshot.devices().get(0);
-            sendWarn(source, "Vulkan: Hardware detected, runtime execution unavailable");
-            sendInfo(source, "Vulkan device: " + device.name());
-        } else if (vulkanProbeRuntimePresent) {
-            sendWarn(source, "Vulkan: Probe runtime bundled, no compatible device detected");
-        } else {
-            sendWarn(source, "Vulkan: Not Available");
-        }
-        if (OpenCLManager.isAvailable()) {
-            sendSuccess(source, "OpenCL: Available");
-        } else if (!openclProbeSnapshot.devices().isEmpty()) {
-            OpenCLRuntime.ProbeDeviceInfo device = openclProbeSnapshot.devices().get(0);
-            sendWarn(source, "OpenCL: Hardware detected, runtime execution unavailable");
-            sendInfo(source, "OpenCL device: " + device.name() + " | Vendor: " + device.vendor()
-                + " | Type: " + device.type());
-            sendWarn(source, "OpenCL reason: " + fallbackReason(openclStatus.failureReason()));
-        } else {
-            sendWarn(source, "OpenCL: Not Available");
-            sendWarn(source, "OpenCL reason: " + fallbackReason(openclStatus.failureReason()));
-            HardwareDetector.HardwareStatus hwStatus = HardwareDetector.detailedDetect();
-            sendInfo(source, String.format("OpenCL confidence: %.0f%% | GPU confidence: %.0f%%",
-                hwStatus.getOpenCLConfidence() * 100, hwStatus.getGPUConfidence() * 100));
-        }
-        return 1;
-    }
-
     private static boolean requireAdmin(CommandSourceStack source) {
         if (hasPermissionLevel(source, 2)) {
             return true;
@@ -275,14 +214,6 @@ public final class QuantifiedFabricCommand {
             case "on", "true", "enable", "enabled", "1" -> true;
             case "off", "false", "disable", "disabled", "0" -> false;
             default -> throw new IllegalArgumentException("Expected on/off, true/false, enable/disable, or 1/0");
-        };
-    }
-
-    private static String backendLabel(GpuBackendType backendType) {
-        return switch (backendType) {
-            case CPU -> "CPU";
-            case OPENCL -> "OpenCL";
-            case VULKAN -> "Vulkan";
         };
     }
 

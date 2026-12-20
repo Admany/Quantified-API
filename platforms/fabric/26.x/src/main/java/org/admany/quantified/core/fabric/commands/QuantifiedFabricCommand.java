@@ -12,14 +12,8 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.Permissions;
-import org.admany.quantified.api.compute.GpuBackendPreference;
-import org.admany.quantified.api.compute.GpuBackendType;
 import org.admany.quantified.core.common.commands.QuantifiedCommandService;
 import org.admany.quantified.core.common.config.MultithreadingConfig;
-import org.admany.quantified.core.common.gpu.backend.GpuBackendRouter;
-import org.admany.quantified.core.common.gpu.backend.VulkanExecutionSupport;
-import org.admany.quantified.core.common.gpu.backend.VulkanRuntime;
-import org.admany.quantified.core.common.opencl.core.OpenCLManager;
 import org.admany.quantified.core.common.platform.QuantifiedCoreRuntime;
 import org.admany.quantified.core.common.telemetry.TelemetryService;
 import org.slf4j.Logger;
@@ -49,8 +43,7 @@ public final class QuantifiedFabricCommand {
                     .then(argument("state")
                         .executes(ctx -> webPanel(ctx.getSource(), StringArgumentType.getString(ctx, "state")))))
                 .then(literal("stats").executes(ctx -> stats(ctx.getSource())))
-                .then(literal("mods").executes(ctx -> mods(ctx.getSource())))
-                .then(literal("gpu").executes(ctx -> gpuStatus(ctx.getSource())));
+                .then(literal("mods").executes(ctx -> mods(ctx.getSource())));
             dispatcher.register((LiteralArgumentBuilder) root);
         } catch (Throwable t) {
             LOGGER.error("Failed to register Quantified Fabric commands - skipping registration to avoid game crash", t);
@@ -193,33 +186,6 @@ public final class QuantifiedFabricCommand {
         return 1;
     }
 
-    private static int gpuStatus(CommandSourceStack source) {
-        boolean vulkanBindingsPresent = VulkanRuntime.hasBindings();
-        boolean vulkanRuntimeInitialized = VulkanExecutionSupport.hasExecutableRuntime();
-        boolean vulkanProbeAvailable = VulkanRuntime.isAvailable() || VulkanRuntime.runtimeMode() == VulkanRuntime.RuntimeMode.ISOLATED;
-        GpuBackendType activeBackend = GpuBackendRouter.selectBackend(
-            "dashboard",
-            null,
-            true,
-            OpenCLManager.hasExecutableRuntime(),
-            true,
-            VulkanExecutionSupport.hasExecutableRuntime()
-        ).backendType();
-        GpuBackendPreference preferredBackend = GpuBackendRouter.getDefaultPreference();
-
-        sendInfo(source, "GPU Acceleration Status");
-        sendInfo(source, "Preferred: " + preferredBackend.displayLabel() + " | Active: " + backendLabel(activeBackend));
-        if (vulkanProbeAvailable) {
-            sendSuccess(source, "Vulkan: Available");
-            sendInfo(source, "Vulkan device: " + VulkanExecutionSupport.deviceName());
-            sendInfo(source, "Vulkan runtime: " + (vulkanRuntimeInitialized ? "Initialized" : "Deferred until first use"));
-        } else {
-            sendWarn(source, "Vulkan: Not Available");
-        }
-        sendInfo(source, "OpenCL: " + (OpenCLManager.isAvailable() ? "Available" : "Not Available"));
-        return 1;
-    }
-
     private static boolean requireAdmin(CommandSourceStack source) {
         if (source.permissions().hasPermission(Permissions.COMMANDS_ADMIN)) {
             return true;
@@ -238,14 +204,6 @@ public final class QuantifiedFabricCommand {
             case "on", "true", "enable", "enabled", "1" -> true;
             case "off", "false", "disable", "disabled", "0" -> false;
             default -> throw new IllegalArgumentException("Expected on/off, true/false, enable/disable, or 1/0");
-        };
-    }
-
-    private static String backendLabel(GpuBackendType backendType) {
-        return switch (backendType) {
-            case CPU -> "CPU";
-            case OPENCL -> "OpenCL";
-            case VULKAN -> "Vulkan";
         };
     }
 }

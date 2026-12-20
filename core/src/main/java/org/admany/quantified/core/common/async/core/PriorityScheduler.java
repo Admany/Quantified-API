@@ -207,7 +207,6 @@ public final class PriorityScheduler {
         int queued = totalForegroundQueued() + totalBackgroundQueued();
         int uniquePending = coalesceMap.size();
         boolean critical = task.type() == PriorityTaskType.FOREGROUND
-            || (task.metadata() != null && task.metadata().gpuRequired())
             || task.score() >= 0.9;
         boolean routedForeground = shouldRouteForeground(task);
 
@@ -429,7 +428,7 @@ public final class PriorityScheduler {
                 LOGGER.fine("[DEBUG] PriorityScheduler: Executing task " + task.taskKey());
             }
             TaskMetadata metadata = task.metadata();
-            if (metadata != null && !metadata.gpuPreferred() && !metadata.gpuRequired()) {
+            if (metadata != null) {
                 String affinity = metadata.affinityKey();
                 if (affinity != null && !affinity.isBlank() && !TaskKindTelemetry.isInternalBatchName(affinity)) {
                     TaskKindTelemetry.recordMultithreading(task.modId(), affinity);
@@ -619,9 +618,6 @@ public final class PriorityScheduler {
             return false;
         }
         TaskMetadata metadata = task.metadata();
-        if (metadata != null && metadata.gpuRequired()) {
-            return false;
-        }
         if (totalQueueDepth < Math.max(24, queueBound / 3)) {
             return false;
         }
@@ -658,10 +654,6 @@ public final class PriorityScheduler {
             tuning.foregroundThrottlePenalty(),
             tuning.backgroundThrottlePenalty(),
             tuning.healthyLoadBoost()
-        );
-        org.admany.quantified.core.common.util.TaskScheduler.applyRuntimeTuning(
-            tuning.gpuUtilLimit(),
-            tuning.gpuBatchTargetNanos()
         );
     }
 
@@ -950,7 +942,6 @@ public final class PriorityScheduler {
 
         private static boolean isCritical(PriorityTask task) {
             return task.type() == PriorityTaskType.FOREGROUND
-                || (task.metadata() != null && task.metadata().gpuRequired())
                 || task.score() >= 0.9;
         }
     }

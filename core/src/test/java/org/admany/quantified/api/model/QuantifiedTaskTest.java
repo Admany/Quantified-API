@@ -21,8 +21,6 @@ public class QuantifiedTaskTest {
         assertThat(task.autoPriority()).isTrue();
         assertThat(task.threadSafe()).isTrue();
         assertThat(task.timeout()).isEmpty();
-        assertThat(task.gpuPreferred()).isFalse();
-        assertThat(task.gpuRequired()).isFalse();
     }
 
     @Test
@@ -31,14 +29,12 @@ public class QuantifiedTaskTest {
             .priorityForeground()
             .notThreadSafe()
             .timeout(Duration.ofSeconds(2))
-            .gpuPreferred()
             .build();
 
         assertThat(t.priority()).isEqualTo(PriorityTaskType.FOREGROUND);
         assertThat(t.autoPriority()).isFalse();
         assertThat(t.threadSafe()).isFalse();
         assertThat(t.timeout()).isPresent();
-        assertThat(t.gpuPreferred()).isTrue();
     }
 
     @Test

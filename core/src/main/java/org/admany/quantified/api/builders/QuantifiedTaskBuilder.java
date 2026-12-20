@@ -10,7 +10,7 @@ public interface QuantifiedTaskBuilder {
     QuantifiedTaskBuilder timeout(Duration timeout);
     QuantifiedTaskBuilder retry(int maxRetries);
 
-    QuantifiedTaskBuilder resourceEstimate(long vramBytes, int computeUnits);
+    QuantifiedTaskBuilder resourceEstimate(long dataBytes, int computeUnits);
     QuantifiedTaskBuilder onProgress(Consumer<Double> progressCallback);
     QuantifiedTaskBuilder onFailure(Consumer<Throwable> failureCallback);
     QuantifiedTaskBuilder allowMainThreadRerouting(boolean allow);

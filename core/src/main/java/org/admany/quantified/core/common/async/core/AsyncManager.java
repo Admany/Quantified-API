@@ -2,9 +2,6 @@ package org.admany.quantified.core.common.async.core;
 
 import org.admany.quantified.core.common.async.control.AdaptiveLoadController;
 import org.admany.quantified.core.common.async.cpu.CpuTaskDispatcher;
-import org.admany.quantified.core.common.async.gpu.GpuBatchTelemetry;
-import org.admany.quantified.core.common.async.gpu.GpuTaskDispatcher;
-import org.admany.quantified.core.common.async.gpu.GpuWorkloadRegistry;
 import org.admany.quantified.core.common.async.metrics.AsyncMetrics;
 import org.admany.quantified.core.common.async.task.ModPriorityManager;
 import org.admany.quantified.core.common.async.task.PriorityTask;
@@ -55,7 +52,6 @@ public final class AsyncManager {
 
     private static PriorityScheduler scheduler;
     private static ScheduledExecutorService coalescer;
-    private static GpuTaskDispatcher gpuDispatcher;
     private static CpuTaskDispatcher cpuDispatcher;
     private static ScheduledFuture<?> timeoutSweeper;
 
@@ -84,7 +80,6 @@ public final class AsyncManager {
             TIMEOUT_SWEEP_INTERVAL_MILLIS,
             TimeUnit.MILLISECONDS
         );
-        gpuDispatcher = new GpuTaskDispatcher(scheduler, coalesceExecutor);
         cpuDispatcher = new CpuTaskDispatcher(scheduler, coalesceExecutor);
     }
 
@@ -94,12 +89,10 @@ public final class AsyncManager {
         if (scheduler != null) scheduler.stop();
         if (timeoutSweeper != null) timeoutSweeper.cancel(false);
         if (coalescer != null) coalescer.shutdownNow();
-        if (gpuDispatcher != null) gpuDispatcher.shutdown();
         if (cpuDispatcher != null) cpuDispatcher.shutdown();
 
         scheduler = null;
         coalescer = null;
-        gpuDispatcher = null;
         cpuDispatcher = null;
         timeoutSweeper = null;
 
@@ -107,8 +100,6 @@ public final class AsyncManager {
         FINALIZERS.clear();
         TIMEOUTS.clear();
 
-        GpuWorkloadRegistry.clear();
-        GpuBatchTelemetry.reset();
     }
 
     public static boolean isInitialised() {
@@ -127,10 +118,6 @@ public final class AsyncManager {
     public static ThreadPoolStats threadPoolStats() {
         ensureInitialised();
         return scheduler.stats();
-    }
-
-    public static GpuBatchTelemetry.Snapshot gpuBatchSnapshot() {
-        return GpuBatchTelemetry.snapshot();
     }
 
     public static ThreadHealthSnapshot threadHealthSnapshot() {
@@ -380,8 +367,6 @@ public final class AsyncManager {
                     TASKS.remove(key);
                 }
             });
-
-        if (gpuDispatcher != null && gpuDispatcher.trySchedule(task)) return true;
 
         enqueue(task);
         return true;

@@ -14,7 +14,7 @@ Quantified API, or QAPI, is a performance framework for mods that do a bit more 
 
 <p>
 It's goal is pretty simple:
-stop mods from frying the main thread and give people one API that can route work properly across CPU, caching, and GPU backends without breaking the game with deadlocks
+stop mods from frying the main thread and give people one API that can route work properly across CPU and caching without breaking the game with deadlocks
 </p>
 
 <div style="border:1px solid #8e24aa;padding:20px;margin-top:20px;background:rgba(142,36,170,0.08);border-radius:10px">
@@ -22,26 +22,9 @@ stop mods from frying the main thread and give people one API that can route wor
 <ul style="list-style-type:'→ ';padding-left:20px;color:#e1bee7">
   <li><b>Proper async scheduling</b> with worker lanes, telemetry, sane fallback behavior, and less <b>Ehhh, why is my game suddenly at 5 tps</b> xd</li>
   <li><b>DAG / task graph execution</b> so dependency-aware workflows don't need to be wired by hand (I 100% recommend doing it, so fun)</li>
-  <li><b>Backend-aware compute routing</b> through <code>QuantifiedAPI.compute(...)</code> with CPU, Vulkan, and OpenCL preferences</li>
-  <li><b>GPU acceleration when it actually makes sense</b>, not fake "gpu preferred" branding slapped onto CPU work as on other mods</li>
-  <li><b>Caching + persistence layers</b> so repeated expensive work, so your CPU/GPU has more time to nap (for nanoseconds xd)</li>
+  <li><b>Compute routing</b> through <code>QuantifiedAPI.compute(...)</code> on the CPU scheduler</li>
+  <li><b>Caching + persistence layers</b> so repeated expensive work, so your CPU has more time to nap (for nanoseconds xd)</li>
   <li><b>Live diagnostics</b> through the Quantified webpanel and runtime telemetry</li>
-</ul>
-</div>
-
-<div style="border:1px solid #5e35b1;padding:20px;margin-top:20px;border-radius:10px">
-<p style="font-size:18px;color:#d1c4e9;margin-top:0">《▒ Vulkan GPU Acceleration/OpenCL Acceleration ▒》</p>
-<p>
-Quantified API is the first Minecraft mod / API setup with Vulkan compute acceleration that simply <b>works</b>, without any configuration required.
-Vulkan is the preferred GPU backend, while OpenCL is still kept around as the fallback / legacy path for compatibility.
-</p>
-<p>
-That said, Vulkan under Minecraft + Forge + LWJGL can be a complete pain, so to counter that Quantified API is built around isolated probing, deferred runtime init, explicit failure reasons, and proper fallbacks.
-</p>
-<ul style="list-style-type:'• ';padding-left:20px;color:#c5cae9">
-  <li><b>Isolated Vulkan probing</b> so a corrupted driver or a loader issue doesn't instantly brick the game or cause a crash</li>
-  <li><b>Explicit fallback routing</b> Vulkan falls to OpenCL if Vulkan isn't available, or is misbehaving. Worst case if both decide to act up, everything heads to the CPU without you even noticing :DDD</li>
-  <li><b>Backend diagnostics</b> so you can see probe state, runtime state, active backend, chosen device, and failure reason without digging through 9 years of log spam (Modded logs xd)</li>
 </ul>
 </div>
 
@@ -51,10 +34,8 @@ That said, Vulkan under Minecraft + Forge + LWJGL can be a complete pain, so to 
 The newer API side is now even easier to use, and lets modders (perhaps you are one xd?) choose how they wanna throw work at the runtime without writing cursed boilerplate all over the place (GeckoLib's API has to be studied in my opinion xd).
 </p>
 <ul style="list-style-type:'→ ';padding-left:20px;color:#c8e6c9">
-  <li><code>QuantifiedAPI.compute(...)</code> for backend-aware compute submission</li>
-  <li><code>QuantifiedAPI.vulkan(...)</code> for explicit Vulkan-targeted workloads</li>
+  <li><code>QuantifiedAPI.compute(...)</code> for compute submission</li>
   <li><code>QuantifiedAPI.graph(...)</code> for DAG / dependency-aware flows</li>
-  <li>Backend preferences like <code>preferVulkan()</code>, <code>preferOpenCL()</code>, <code>requireVulkan()</code>, and <code>cpuOnly()</code></li>
 </ul>
 <p style="margin-bottom:0">
 If your mod is doing worldgen prep, simulation, batching, heavy math, cache-heavy systems, or other compute nonsense (Dancing cockroaches :DDD),
@@ -71,8 +52,7 @@ Quantified API from day one ships with a webpanel, which is basically there so y
 You can enable it through config or with <code>/quantified webpanel</code>.
 </p>
 <ul style="list-style-type:'• ';padding-left:20px;color:#ffe0b2">
-  <li><b>Runtime overview</b> for scheduler activity, queue pressure, backend state, mod usage and so etc</li>
-  <li><b>GPU controls</b> for backend preference and device selection (Dual 5090 users will love this xd)</li>
+  <li><b>Runtime overview</b> for scheduler activity, queue pressure, mod usage and so etc</li>
   <li><b>Diagnostics export</b> so debugging weird behavior is easier for me, and you :]</li>
   <li><b>Optional auth / HTTPS stuff</b> if you want it a bit less jank when exposing it beyond localhost</li>
 </ul>
@@ -81,9 +61,6 @@ You can enable it through config or with <code>/quantified webpanel</code>.
 <div style="border:1px solid #1565c0;padding:20px;margin-top:20px;background:rgba(21,101,192,0.08);border-radius:10px">
 <p style="font-size:18px;color:#90caf9;margin-top:0">《▒ Compatibility ▒》</p>
 <ul style="list-style-type:'→ ';padding-left:20px;color:#bbdefb">
-  <li>Vulkan is optional. If it works, W. If not, it'll degrade cleanly instead of becoming a startup bomb</li>
-  <li>OpenCL support still exists for compatibility, but Vulkan is the main direction due to it's large advantages over OpenCL</li>
-  <li>If your hardware doesn't support Vulkan, it as mentioned switches to OpenCL. If even OpenCL isn't supported... how are you running the game then???</li>
 </ul>
 </div>
 

@@ -11,7 +11,7 @@ public class SimpleTaskBuilder<T> implements QuantifiedTaskBuilder {
     @SuppressWarnings("unused")
     private int maxRetries = 0;
     @SuppressWarnings("unused")
-    private long vramBytes = 0;
+    private long dataBytes = 0;
     @SuppressWarnings("unused")
     private int computeUnits = 1;
     @SuppressWarnings("unused")
@@ -46,8 +46,8 @@ public class SimpleTaskBuilder<T> implements QuantifiedTaskBuilder {
     }
 
     @Override
-    public QuantifiedTaskBuilder resourceEstimate(long vramBytes, int computeUnits) {
-        this.vramBytes = vramBytes;
+    public QuantifiedTaskBuilder resourceEstimate(long dataBytes, int computeUnits) {
+        this.dataBytes = dataBytes;
         this.computeUnits = computeUnits;
         return this;
     }

@@ -22,8 +22,4 @@ public interface ModStatistics {
     long getPacketsReceived();
     long getNetworkErrors();
     long getNetworkBytesTransferred();
-    java.time.Duration getTotalGPUTime();
-    long getPeakVRAMUsage();
-    double getGPUUtilization();
-    double getCPUFallbackRate();
 }

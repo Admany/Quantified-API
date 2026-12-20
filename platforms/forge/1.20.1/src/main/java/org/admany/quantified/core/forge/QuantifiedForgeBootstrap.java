@@ -2,7 +2,6 @@ package org.admany.quantified.core.forge;
 
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
-import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
@@ -44,11 +43,6 @@ final class QuantifiedForgeBootstrap {
 
     private static void onClientSetup(FMLClientSetupEvent event) {
         QuantifiedCoreRuntime.onClientSetup(LOGGER);
-        MinecraftForge.EVENT_BUS.addListener((TickEvent.RenderTickEvent renderEvent) -> {
-            if (renderEvent.phase == TickEvent.Phase.START) {
-                QuantifiedCoreRuntime.onRenderTickStart(LOGGER);
-            }
-        });
     }
 
     private static void bootstrapCore() {

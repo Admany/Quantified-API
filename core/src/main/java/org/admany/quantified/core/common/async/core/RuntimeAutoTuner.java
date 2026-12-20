@@ -8,8 +8,6 @@ final class RuntimeAutoTuner {
     private static final long GUARDRAIL_LOCK_NANOS = TimeUnit.SECONDS.toNanos(20L);
     private static final long DEFAULT_STALE_BASE_NANOS = TimeUnit.MILLISECONDS.toNanos(3_000L);
     private static final long DEFAULT_STALE_OVERLOAD_NANOS = TimeUnit.MILLISECONDS.toNanos(1_500L);
-    private static final long DEFAULT_GPU_BATCH_TARGET_NANOS = 2_000_000L;
-    private static final double DEFAULT_GPU_UTIL_LIMIT = 0.70d;
 
     private long nextTuneNanos = 0L;
     private long guardrailUntilNanos = 0L;
@@ -104,13 +102,6 @@ final class RuntimeAutoTuner {
         double bgThrottlePenalty = clamp(0.36d + ((3 - shift) * 0.03d), 0.24d, 0.56d);
         double healthyBoost = clamp(1.03d + (shift * 0.03d), 0.95d, 1.24d);
 
-        double gpuUtilLimit = clamp(DEFAULT_GPU_UTIL_LIMIT + ((shift - 3) * 0.03d), 0.56d, 0.84d);
-        long gpuBatchTarget = clampLong(
-            DEFAULT_GPU_BATCH_TARGET_NANOS + (shift - 3) * 250_000L,
-            1_000_000L,
-            4_000_000L
-        );
-
         return new RuntimeTuning(
             fgTargetNanos,
             bgTargetNanos,
@@ -120,9 +111,7 @@ final class RuntimeAutoTuner {
             clampLong(staleOverload, TimeUnit.MILLISECONDS.toNanos(700L), TimeUnit.MILLISECONDS.toNanos(3_500L)),
             fgThrottlePenalty,
             bgThrottlePenalty,
-            healthyBoost,
-            gpuUtilLimit,
-            gpuBatchTarget
+            healthyBoost
         );
     }
 
@@ -146,9 +135,7 @@ final class RuntimeAutoTuner {
                          long staleOverloadNanos,
                          double foregroundThrottlePenalty,
                          double backgroundThrottlePenalty,
-                         double healthyLoadBoost,
-                         double gpuUtilLimit,
-                         long gpuBatchTargetNanos) {
+                         double healthyLoadBoost) {
     }
 
     boolean isGuardrailActive() {

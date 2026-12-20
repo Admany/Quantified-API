@@ -23,8 +23,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Objects;
 import org.admany.quantified.api.QuantifiedAPI;
-import org.admany.quantified.api.compute.GpuBackendPreference;
-import org.admany.quantified.api.compute.GpuBackendType;
 import org.admany.quantified.api.interfaces.ConnectedMod;
 import org.admany.quantified.api.interfaces.ModStatistics;
 import org.admany.quantified.core.common.cache.CacheManager;
@@ -36,19 +34,9 @@ import org.admany.quantified.core.common.config.MultithreadingConfig;
 import org.admany.quantified.core.common.dev.DeveloperFeatures;
 import org.admany.quantified.core.common.dev.StressTestController;
 import org.admany.quantified.core.common.dev.DeveloperOverlayManager;
-import org.admany.quantified.core.common.gpu.backend.GpuBackendRouter;
-import org.admany.quantified.core.common.gpu.backend.VulkanExecutionSupport;
-import org.admany.quantified.core.common.gpu.backend.VulkanProbeScheduler;
-import org.admany.quantified.core.common.opencl.core.OpenCLManager;
-import org.admany.quantified.core.common.opencl.gpu.AsyncProbeScheduler;
-import org.admany.quantified.core.common.opencl.gpu.GPUDetector;
-import org.admany.quantified.core.common.opencl.gpu.GPUMonitor;
 import org.admany.quantified.core.common.platform.PhysicalEnvironment;
-import org.admany.quantified.core.common.opencl.gpu.probe.GpuTelemetryService;
-import org.admany.quantified.core.common.opencl.task.OpenCLTaskManager;
 import org.admany.quantified.core.common.telemetry.TaskKindTelemetry;
 import org.admany.quantified.core.common.util.TaskScheduler;
-import org.admany.quantified.core.common.gpu.backend.VulkanRuntime;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.File;
@@ -81,7 +69,6 @@ import java.util.stream.Collectors;
 import oshi.SystemInfo;
 import oshi.hardware.CentralProcessor;
 import oshi.hardware.GlobalMemory;
-import oshi.hardware.GraphicsCard;
 import oshi.hardware.HWDiskStore;
 import oshi.hardware.Sensors;
 import oshi.software.os.OperatingSystem;
@@ -554,10 +541,6 @@ public final class DeveloperDashboardServer {
         payload.addProperty("packetsReceived", stats.getPacketsReceived());
         payload.addProperty("networkErrors", stats.getNetworkErrors());
         payload.addProperty("networkBytesTransferred", stats.getNetworkBytesTransferred());
-        payload.addProperty("totalGPUTimeMs", stats.getTotalGPUTime().toMillis());
-        payload.addProperty("peakVRAMUsage", stats.getPeakVRAMUsage());
-        payload.addProperty("gpuUtilization", stats.getGPUUtilization());
-        payload.addProperty("cpuFallbackRate", stats.getCPUFallbackRate());
         payload.addProperty("lastActivity", stats.getLastActivity() != null ? stats.getLastActivity().toEpochMilli() : 0L);
         sendJson(exchange, payload);
     }
@@ -702,9 +685,7 @@ public final class DeveloperDashboardServer {
             metrics.batchMax = Math.max(metrics.batchMax, entry.batchMax);
             metrics.lastSeenMs = Math.max(metrics.lastSeenMs, entry.lastSeenMs);
             String route = entry.route == null ? "" : entry.route;
-            if ("GPU Accel".equalsIgnoreCase(route)) {
-                metrics.gpuEvents += entry.count;
-            } else if ("Parallel".equalsIgnoreCase(route)) {
+            if ("Parallel".equalsIgnoreCase(route)) {
                 metrics.parallelEvents += entry.count;
             } else if ("Multithreading".equalsIgnoreCase(route)) {
                 metrics.multithreadingEvents += entry.count;
@@ -757,7 +738,6 @@ public final class DeveloperDashboardServer {
             metrics.queueDepth = Math.max(metrics.queueDepth, stats.getCurrentQueueDepth());
             metrics.tasksPerSecond = Math.max(metrics.tasksPerSecond, stats.getTasksPerSecond());
             metrics.ramBytes = Math.max(metrics.ramBytes, Math.max(stats.getCacheMemoryUsage(), stats.getCacheSize() * 512L));
-            metrics.peakVramBytes = Math.max(metrics.peakVramBytes, stats.getPeakVRAMUsage());
             Instant last = stats.getLastActivity();
             if (last != null) {
                 metrics.lastSeenMs = Math.max(metrics.lastSeenMs, last.toEpochMilli());
@@ -773,12 +753,10 @@ public final class DeveloperDashboardServer {
         JsonArray modArray = new JsonArray();
         long totalTaskEvents = 0L;
         long totalCacheRequests = 0L;
-        long totalGpuEvents = 0L;
         for (ModActivityMetrics metrics : mods) {
             long cacheRequests = metrics.cacheHits + metrics.cacheMisses;
             totalTaskEvents += metrics.taskEvents;
             totalCacheRequests += cacheRequests;
-            totalGpuEvents += metrics.gpuEvents;
 
             JsonObject mod = new JsonObject();
             mod.addProperty("modId", metrics.modId);
@@ -787,7 +765,6 @@ public final class DeveloperDashboardServer {
             mod.addProperty("active", metrics.lastSeenMs > 0L && Math.abs(now - metrics.lastSeenMs) < 25_000L);
             mod.addProperty("lastSeenMs", metrics.lastSeenMs);
             mod.addProperty("taskEvents", metrics.taskEvents);
-            mod.addProperty("gpuEvents", metrics.gpuEvents);
             mod.addProperty("parallelEvents", metrics.parallelEvents);
             mod.addProperty("multithreadingEvents", metrics.multithreadingEvents);
             mod.addProperty("otherEvents", metrics.otherEvents);
@@ -803,7 +780,6 @@ public final class DeveloperDashboardServer {
             mod.addProperty("cacheEvictions", metrics.cacheEvictions);
             mod.addProperty("diskBytes", metrics.diskBytes);
             mod.addProperty("ramBytes", metrics.ramBytes);
-            mod.addProperty("peakVramBytes", metrics.peakVramBytes);
             mod.addProperty("queueDepth", metrics.queueDepth);
             mod.addProperty("tasksPerSecond", metrics.tasksPerSecond);
             modArray.add(mod);
@@ -812,9 +788,6 @@ public final class DeveloperDashboardServer {
         JsonObject summary = new JsonObject();
         summary.addProperty("modsTracked", mods.size());
         summary.addProperty("taskEvents", totalTaskEvents);
-        summary.addProperty("gpuEvents", totalGpuEvents);
-        summary.addProperty("cacheRequests", totalCacheRequests);
-        summary.addProperty("gpuShare", totalTaskEvents > 0L ? (double) totalGpuEvents / totalTaskEvents : 0.0);
 
         JsonObject payload = new JsonObject();
         payload.addProperty("generatedAt", now);
@@ -850,16 +823,6 @@ public final class DeveloperDashboardServer {
         summary.addProperty("cacheEntryCount", usage.entryCount());
         summary.addProperty("cacheRamBytes", usage.heapBytes());
         summary.addProperty("cacheDiskBytes", usage.diskBytes());
-        long vramTelemetryBytes = Math.max(0L, diagnostics.snapshot().gpuVramUsedBytes());
-        long vramCacheBytes = Math.max(0L, OpenCLManager.cacheVramUsageBytes());
-        long vramTaskBytes = Math.max(0L, OpenCLManager.activeTaskVramBytes())
-            + Math.max(0L, VulkanExecutionSupport.activeTaskVramBytes());
-        long vramContextBytes = Math.max(0L, vramTelemetryBytes - vramCacheBytes - vramTaskBytes);
-        long vramEffectiveBytes = Math.max(vramTelemetryBytes, vramCacheBytes + vramTaskBytes);
-        summary.addProperty("vramUsedBytes", vramEffectiveBytes);
-        summary.addProperty("vramContextBytes", Math.max(0L, vramContextBytes));
-        summary.addProperty("vramBudgetBytes", Math.max(0L, diagnostics.snapshot().gpuVramBudgetBytes()));
-        summary.add("vulkanResidency", buildVulkanResidencyPayload());
         payload.add("summary", summary);
 
         List<CacheFileDescriptor> diskFiles = DiskCacheManager.listCacheFiles();
@@ -938,7 +901,6 @@ public final class DeveloperDashboardServer {
             modJson.addProperty("ramBytes", ramBytes);
             modJson.addProperty("cacheEntries", stats.getCacheSize());
             modJson.addProperty("diskBytes", diskUsage.getOrDefault(modId, 0L));
-            modJson.addProperty("peakVramBytes", stats.getPeakVRAMUsage());
             Instant last = stats.getLastActivity();
             long lastActivity = last != null ? last.toEpochMilli() : 0L;
             modJson.addProperty("lastActivity", lastActivity);
@@ -964,17 +926,6 @@ public final class DeveloperDashboardServer {
                 CacheManager.clearAllCaches();
                 StressTestController.clearStressCache();
                 response.addProperty("message", "Cleared RAM caches");
-            }
-            case "vram" -> {
-                try {
-                    OpenCLTaskManager.handleVramSaturation("Manual dashboard flush");
-                    VulkanExecutionSupport.trimInProcessResources("manual-dashboard-flush", true);
-                    response.addProperty("message", "VRAM flush requested");
-                } catch (Throwable t) {
-                    LOGGER.log(Level.FINE, "VRAM flush failed", t);
-                    sendError(exchange, 500, "Failed to flush VRAM: " + t.getMessage());
-                    return;
-                }
             }
             default -> {
                 sendError(exchange, 400, "Unknown resource target");
@@ -1052,9 +1003,6 @@ public final class DeveloperDashboardServer {
             placeholder.addProperty("error", "Config not loaded");
             return placeholder;
         }
-        JsonArray openclDeviceOptions = buildOpenClDeviceOptions();
-        JsonArray vulkanDeviceOptions = buildVulkanDeviceOptions();
-        JsonArray gpuBackendOptions = buildGpuBackendOptions();
         Map<String, Object> values = new LinkedHashMap<>();
         for (java.lang.reflect.Field field : MultithreadingConfig.Config.class.getFields()) {
             try {
@@ -1075,20 +1023,6 @@ public final class DeveloperDashboardServer {
                 field.addProperty("type", describeConfigType(value));
                 field.addProperty("comment", layout.comments().getOrDefault(key, ""));
                 field.add("value", GSON.toJsonTree(value));
-                switch (key) {
-                    case "preferredGpuBackend" -> {
-                        field.addProperty("type", "select");
-                        field.add("options", gpuBackendOptions);
-                    }
-                    case "vulkanDeviceId" -> {
-                        field.addProperty("type", "select");
-                        field.add("options", vulkanDeviceOptions);
-                    }
-                    case "openclDeviceId" -> {
-                        field.addProperty("type", "select");
-                        field.add("options", openclDeviceOptions);
-                    }
-                }
                 fields.add(field);
             }
             group.add("fields", fields);
@@ -1117,147 +1051,6 @@ public final class DeveloperDashboardServer {
         return "string";
     }
 
-    private static JsonArray buildOpenClDeviceOptions() {
-        JsonArray options = new JsonArray();
-        JsonObject auto = new JsonObject();
-        auto.addProperty("value", "auto");
-        auto.addProperty("label", "Auto (fastest)");
-        options.add(auto);
-        for (GPUDetector.OpenCLDeviceInfo device : GPUDetector.listDevices()) {
-            JsonObject option = new JsonObject();
-            option.addProperty("value", device.id());
-            option.addProperty("label", formatOpenClDeviceLabel(device));
-            options.add(option);
-        }
-        return options;
-    }
-
-    private static JsonArray buildVulkanDeviceOptions() {
-        JsonArray options = new JsonArray();
-        JsonObject auto = new JsonObject();
-        auto.addProperty("value", "auto");
-        auto.addProperty("label", VulkanRuntime.hasBindings() ? "Auto (best Vulkan device)" : "Unavailable (Vulkan runtime missing)");
-        options.add(auto);
-        if (!VulkanRuntime.hasBindings()) {
-            return options;
-        }
-        for (Object device : VulkanExecutionSupport.listInProcessDevices()) {
-            JsonObject option = new JsonObject();
-            option.addProperty("value", invokeVulkanDeviceString(device, "id", "unknown"));
-            option.addProperty("label", formatVulkanDeviceLabel(device));
-            options.add(option);
-        }
-        return options;
-    }
-
-    private static JsonArray buildGpuBackendOptions() {
-        JsonArray options = new JsonArray();
-        options.add(selectOption(GpuBackendPreference.VULKAN_PREFERRED.name(), GpuBackendPreference.VULKAN_PREFERRED.displayLabel()));
-        options.add(selectOption(GpuBackendPreference.OPENCL_PREFERRED.name(), GpuBackendPreference.OPENCL_PREFERRED.displayLabel()));
-        options.add(selectOption(GpuBackendPreference.VULKAN_REQUIRED.name(), GpuBackendPreference.VULKAN_REQUIRED.displayLabel()));
-        options.add(selectOption(GpuBackendPreference.OPENCL_REQUIRED.name(), GpuBackendPreference.OPENCL_REQUIRED.displayLabel()));
-        options.add(selectOption(GpuBackendPreference.CPU_ONLY.name(), GpuBackendPreference.CPU_ONLY.displayLabel()));
-        return options;
-    }
-
-    private static String formatOpenClDeviceLabel(GPUDetector.OpenCLDeviceInfo device) {
-        String type = device.type() != null ? device.type().name().toLowerCase(Locale.ROOT) : "gpu";
-        String vram = device.vramBytes() > 0 ? formatBytes(device.vramBytes()) : "unknown VRAM";
-        return device.name() + " (" + device.vendor() + " / " + type + " / " + vram + " / CU " + device.computeUnits() + ")";
-    }
-
-    private static String formatVulkanDeviceLabel(Object device) {
-        int deviceType = invokeVulkanDeviceInt(device, "deviceType", 0);
-        String type = switch (deviceType) {
-            case 2 -> "discrete gpu";
-            case 1 -> "integrated gpu";
-            case 3 -> "virtual gpu";
-            case 4 -> "cpu";
-            default -> "gpu";
-        };
-        long localMemoryBytes = invokeVulkanDeviceLong(device, "localMemoryBytes", 0L);
-        String vram = localMemoryBytes > 0 ? formatBytes(localMemoryBytes) : "unknown VRAM";
-        String suffix = invokeVulkanDeviceBoolean(device, "softwareAdapter", false) ? " / software" : "";
-        return invokeVulkanDeviceString(device, "name", "unknown") + " ("
-            + invokeVulkanDeviceString(device, "vendor", "unknown") + " / " + type + " / " + vram + suffix + ")";
-    }
-
-    private static String invokeVulkanDeviceString(Object device, String methodName, String fallback) {
-        Object value = invokeVulkanDeviceMethod(device, methodName);
-        return value instanceof String string ? string : fallback;
-    }
-
-    private static JsonObject buildVulkanResidencyPayload() {
-        Map<?, ?> residency = VulkanExecutionSupport.residencySnapshot();
-        JsonObject payload = new JsonObject();
-        payload.addProperty("available", !residency.isEmpty());
-        if (residency.isEmpty()) {
-            return payload;
-        }
-        payload.addProperty("reservedBytes", mapLong(residency, "reservedBytes"));
-        payload.addProperty("localMemoryBytes", mapLong(residency, "localMemoryBytes"));
-        payload.addProperty("softLimitBytes", mapLong(residency, "softLimitBytes"));
-        payload.addProperty("hardLimitBytes", mapLong(residency, "hardLimitBytes"));
-        payload.addProperty("slabCount", mapLong(residency, "slabCount"));
-        payload.addProperty("workspacePoolCount", mapLong(residency, "workspacePoolCount"));
-        payload.addProperty("workspacePoolBytes", mapLong(residency, "workspacePoolBytes"));
-        payload.addProperty("cooldownActive", mapBoolean(residency, "cooldownActive"));
-        payload.addProperty("cooldownRemainingMs", mapLong(residency, "cooldownRemainingMs"));
-        payload.addProperty("trimEvents", mapLong(residency, "trimEvents"));
-        payload.addProperty("trimmedBytes", mapLong(residency, "trimmedBytes"));
-        payload.addProperty("trimmedWorkspacePools", mapLong(residency, "trimmedWorkspacePools"));
-        payload.addProperty("trimmedWorkspaceBytes", mapLong(residency, "trimmedWorkspaceBytes"));
-        payload.addProperty("trimmedSlabs", mapLong(residency, "trimmedSlabs"));
-        payload.addProperty("trimmedSlabBytes", mapLong(residency, "trimmedSlabBytes"));
-        payload.addProperty("pressureCooldowns", mapLong(residency, "pressureCooldowns"));
-        payload.addProperty("pressureCooldownHits", mapLong(residency, "pressureCooldownHits"));
-        payload.addProperty("pressureRejects", mapLong(residency, "pressureRejects"));
-        return payload;
-    }
-
-    private static long mapLong(Map<?, ?> values, String key) {
-        Object value = values.get(key);
-        return value instanceof Number number ? number.longValue() : 0L;
-    }
-
-    private static boolean mapBoolean(Map<?, ?> values, String key) {
-        Object value = values.get(key);
-        return value instanceof Boolean bool && bool;
-    }
-
-    private static int invokeVulkanDeviceInt(Object device, String methodName, int fallback) {
-        Object value = invokeVulkanDeviceMethod(device, methodName);
-        return value instanceof Number number ? number.intValue() : fallback;
-    }
-
-    private static long invokeVulkanDeviceLong(Object device, String methodName, long fallback) {
-        Object value = invokeVulkanDeviceMethod(device, methodName);
-        return value instanceof Number number ? number.longValue() : fallback;
-    }
-
-    private static boolean invokeVulkanDeviceBoolean(Object device, String methodName, boolean fallback) {
-        Object value = invokeVulkanDeviceMethod(device, methodName);
-        return value instanceof Boolean bool ? bool : fallback;
-    }
-
-    private static Object invokeVulkanDeviceMethod(Object device, String methodName) {
-        if (device == null) {
-            return null;
-        }
-        try {
-            return device.getClass().getMethod(methodName).invoke(device);
-        } catch (ReflectiveOperationException | LinkageError ignored) {
-            return null;
-        }
-    }
-
-    private static JsonObject selectOption(String value, String label) {
-        JsonObject option = new JsonObject();
-        option.addProperty("value", value);
-        option.addProperty("label", label);
-        return option;
-    }
-
     private static void applyConfigUpdates(JsonObject request) {
         if (request == null || request.entrySet().isEmpty()) {
             throw new IllegalArgumentException("No config entries provided");
@@ -1278,86 +1071,16 @@ public final class DeveloperDashboardServer {
         }
         try {
             synchronized (MultithreadingConfig.class) {
-                String previousVulkanDeviceId = MultithreadingConfig.CONFIG != null ? MultithreadingConfig.CONFIG.vulkanDeviceId : null;
-                String previousOpenclDeviceId = MultithreadingConfig.CONFIG != null ? MultithreadingConfig.CONFIG.openclDeviceId : null;
-                String previousGpuPreference = MultithreadingConfig.CONFIG != null ? MultithreadingConfig.CONFIG.preferredGpuBackend : null;
-                String updatedVulkanDeviceId = previousVulkanDeviceId;
-                String updatedOpenclDeviceId = previousOpenclDeviceId;
-                String updatedGpuPreference = previousGpuPreference;
-                boolean vulkanDeviceChanged = false;
-                boolean openclDeviceChanged = false;
-                boolean gpuPreferenceChanged = false;
-                boolean gpuAccelerationChanged = false;
                 for (Map.Entry<String, JsonElement> entry : updates.entrySet()) {
                     String key = entry.getKey();
                     java.lang.reflect.Field field = MultithreadingConfig.Config.class.getField(key);
                     Object coerced = coerceConfigValue(field.getType(), entry.getValue());
                     field.set(MultithreadingConfig.CONFIG, coerced);
-                    if ("vulkanDeviceId".equals(key)) {
-                        updatedVulkanDeviceId = coerced != null ? coerced.toString() : null;
-                        vulkanDeviceChanged = !Objects.equals(previousVulkanDeviceId, updatedVulkanDeviceId);
-                    }
-                    if ("openclDeviceId".equals(key)) {
-                        updatedOpenclDeviceId = coerced != null ? coerced.toString() : null;
-                        openclDeviceChanged = !Objects.equals(previousOpenclDeviceId, updatedOpenclDeviceId);
-                    }
-                    if ("preferredGpuBackend".equals(key)) {
-                        updatedGpuPreference = coerced != null ? coerced.toString() : null;
-                        gpuPreferenceChanged = !Objects.equals(previousGpuPreference, updatedGpuPreference);
-                    }
-                    if ("enableGpuAcceleration".equals(key)) {
-                        gpuAccelerationChanged = true;
-                    }
                 }
                 MultithreadingConfig.writePrettyJsonConfig(MultithreadingConfig.CONFIG);
-                boolean gpuEnabledNow = MultithreadingConfig.isGpuAccelerationEnabled();
-                if (!gpuEnabledNow) {
-                    VulkanProbeScheduler.reset();
-                    AsyncProbeScheduler.reset();
-                    OpenCLManager.shutdown();
-                    VulkanExecutionSupport.shutdownInProcess();
-                    DeveloperOverlayManager.recordApiLog("[Quantified] GPU acceleration disabled from config");
-                    return;
-                }
-                if (vulkanDeviceChanged && VulkanRuntime.hasBindings()) {
-                    VulkanExecutionSupport.setPreferredInProcessDevice(normalizeAutoDeviceValue(updatedVulkanDeviceId));
-                }
-                if (openclDeviceChanged) {
-                    OpenCLManager.switchDevice(updatedOpenclDeviceId);
-                }
-                if ((gpuAccelerationChanged || gpuPreferenceChanged || vulkanDeviceChanged) && VulkanRuntime.hasBindings()) {
-                    VulkanProbeScheduler.triggerProbe("dashboard-config");
-                }
-                if ((gpuAccelerationChanged || gpuPreferenceChanged || vulkanDeviceChanged) && VulkanRuntime.hasBindings()
-                    && shouldWarmupVulkanAfterConfig(updatedGpuPreference)) {
-                    VulkanExecutionSupport.warmupInProcessAsync("dashboard-config");
-                }
-                if (gpuAccelerationChanged || gpuPreferenceChanged || openclDeviceChanged) {
-                    AsyncProbeScheduler.triggerProbe("dashboard-config");
-                }
             }
         } catch (ReflectiveOperationException ex) {
             throw new IllegalArgumentException("Invalid config key provided", ex);
-        }
-    }
-
-    private static String normalizeAutoDeviceValue(String deviceId) {
-        if (deviceId == null || deviceId.isBlank()) {
-            return null;
-        }
-        return "auto".equalsIgnoreCase(deviceId.trim()) ? null : deviceId;
-    }
-
-    private static boolean shouldWarmupVulkanAfterConfig(String gpuPreference) {
-        if (gpuPreference == null || gpuPreference.isBlank()) {
-            return true;
-        }
-        try {
-            GpuBackendPreference preference = GpuBackendPreference.valueOf(gpuPreference.trim());
-            return preference == GpuBackendPreference.VULKAN_PREFERRED
-                || preference == GpuBackendPreference.VULKAN_REQUIRED;
-        } catch (IllegalArgumentException ignored) {
-            return true;
         }
     }
 
@@ -1528,9 +1251,6 @@ public final class DeveloperDashboardServer {
 
     private static JsonObject buildStatePayload(DeveloperOverlayManager.DeveloperDiagnosticsView diagnostics) {
         JsonObject payload = new JsonObject();
-        boolean gpuAccelerationEnabled = MultithreadingConfig.isGpuAccelerationEnabled();
-        payload.addProperty("enableGpuAcceleration", gpuAccelerationEnabled);
-        payload.addProperty("gpuConfigurationState", gpuAccelerationEnabled ? "ENABLED" : "DISABLED");
         payload.addProperty("developerMode", DeveloperFeatures.isDeveloperModeEnabled());
         payload.addProperty("dashboardEnabled", DeveloperFeatures.isDashboardEnabled());
         payload.addProperty("timelineEnabled", DeveloperFeatures.isTimelineEnabled());
@@ -1538,45 +1258,6 @@ public final class DeveloperDashboardServer {
         payload.addProperty("autoHintsEnabled", DeveloperFeatures.isAutoHintsEnabled());
         payload.addProperty("stressTestEnabled", DeveloperFeatures.isStressTestEnabled());
         payload.addProperty("modSpotlightEnabled", DeveloperFeatures.isModSpotlightEnabled());
-        OpenCLManager.RuntimeStatus openclStatus = OpenCLManager.runtimeStatus();
-        boolean vulkanBindingsPresent = VulkanRuntime.hasBindings();
-        VulkanRuntime.RuntimeMode vulkanRuntimeMode = VulkanRuntime.runtimeMode();
-        boolean vulkanProbeAvailable = VulkanRuntime.isAvailable() || vulkanRuntimeMode == VulkanRuntime.RuntimeMode.ISOLATED;
-        boolean vulkanInitialized = VulkanExecutionSupport.isRuntimeReady();
-        String vulkanFailureReason = vulkanBindingsPresent
-            ? VulkanExecutionSupport.failureReason()
-            : "Using isolated bundled Vulkan runtime for this Minecraft version";
-        boolean openclAvailable = OpenCLManager.hasExecutableRuntime();
-        payload.addProperty("openclAvailable", openclAvailable);
-        if (openclStatus.failureReason() != null) {
-            payload.addProperty("openclFailureReason", openclStatus.failureReason());
-        }
-        payload.addProperty("vulkanAvailable", vulkanProbeAvailable);
-        payload.addProperty("vulkanInitialized", vulkanInitialized);
-        payload.addProperty("vulkanRuntimeMode", vulkanRuntimeMode.name());
-        payload.addProperty("vulkanRuntimeState", !gpuAccelerationEnabled
-            ? "DISABLED_BY_CONFIG"
-            : vulkanInitialized ? "READY"
-            : vulkanProbeAvailable ? "PROBE_READY_RUNTIME_PENDING"
-            : "UNAVAILABLE");
-        payload.addProperty("openclRuntimeState", !gpuAccelerationEnabled
-            ? "DISABLED_BY_CONFIG"
-            : openclAvailable ? "READY"
-            : "UNAVAILABLE");
-        if (!vulkanProbeAvailable) {
-            payload.addProperty("vulkanFailureReason", vulkanFailureReason);
-        } else if (vulkanFailureReason != null) {
-            payload.addProperty("vulkanFailureReason", "Probe succeeded; runtime initialization deferred until first use");
-        }
-        GPUMonitor.GPUStatus gpuStatus = OpenCLManager.getGPUStatus();
-        payload.addProperty("openclDeviceName", gpuStatus != null ? gpuStatus.deviceName() : OpenCLManager.executableDeviceName());
-        payload.addProperty("vulkanDeviceName", vulkanProbeAvailable ? VulkanExecutionSupport.deviceName() : "");
-        payload.add("vulkanResidency", buildVulkanResidencyPayload());
-        GpuBackendPreference configuredPreference = GpuBackendRouter.getDefaultPreference();
-        payload.addProperty("configuredGpuBackendPreference", configuredPreference.name());
-        GpuBackendType activeBackend = resolveDashboardGpuBackend(configuredPreference);
-        payload.addProperty("activeGpuBackend", activeBackend.name());
-        payload.addProperty("activeGpuDeviceName", resolveDashboardGpuDeviceName(activeBackend, gpuStatus));
         StressTestController.StressTestProfile profile = DeveloperFeatures.getStressTestProfile();
         if (profile != null) {
             payload.addProperty("stressTestProfile", profile.configKey());
@@ -1591,7 +1272,6 @@ public final class DeveloperDashboardServer {
         }
         payload.add("stressProfiles", profileOptions);
     payload.addProperty("stressTestCycleCount", StressTestController.cycleCount());
-    payload.addProperty("gpuTestComputationCount", StressTestController.gpuTestComputationCount());
     payload.addProperty("cpuTestComputationCount", StressTestController.cpuTestComputationCount());
     payload.addProperty("stressTestLastRun", StressTestController.lastInjectionTimestamp());
 
@@ -1655,29 +1335,12 @@ public final class DeveloperDashboardServer {
             payload.addProperty("username", displayName);
         }
 
-        payload.addProperty("openclForced", MultithreadingConfig.CONFIG.openclForced);
-
         TaskScheduler.SchedulingStats schedulerStats = TaskScheduler.getStats();
         payload.addProperty("schedulerTotalTasks", schedulerStats.totalTasks());
         payload.addProperty("schedulerCpuTasks", schedulerStats.cpuTasks());
-        payload.addProperty("schedulerGpuTasks", schedulerStats.gpuTasks());
-        payload.addProperty("schedulerGpuRatio", schedulerStats.gpuUtilizationRatio());
         // Snapshot JSON (also record into the export history buffer)
         JsonObject snapshotJson = toJson(diagnostics.snapshot());
         payload.add("snapshot", snapshotJson);
-        long vramTelemetryBytes = Math.max(0L, diagnostics.snapshot().gpuVramUsedBytes());
-        long vramCacheBytes = Math.max(0L, OpenCLManager.cacheVramUsageBytes());
-        long vramTaskBytes = Math.max(0L, OpenCLManager.activeTaskVramBytes())
-            + Math.max(0L, VulkanExecutionSupport.activeTaskVramBytes());
-        long vramContextBytes = Math.max(0L, vramTelemetryBytes - vramCacheBytes - vramTaskBytes);
-        long vramEffectiveBytes = Math.max(vramTelemetryBytes, vramCacheBytes + vramTaskBytes);
-        payload.addProperty("gpuVramBudgetBytes", diagnostics.snapshot().gpuVramBudgetBytes());
-        payload.addProperty("gpuVramUsedBytes", vramEffectiveBytes);
-        payload.addProperty("gpuVramUsedTelemetryBytes", vramTelemetryBytes);
-        payload.addProperty("gpuVramCacheBytes", vramCacheBytes);
-        payload.addProperty("gpuVramTaskBytes", vramTaskBytes);
-        payload.addProperty("gpuVramContextBytes", vramContextBytes);
-        payload.addProperty("gpuSystemUsageRatio", diagnostics.snapshot().gpuSystemUsageRatio());
         try {
             synchronized (HISTORY_LOCK) {
                 recentSnapshots.addLast(snapshotJson);
@@ -1696,28 +1359,6 @@ public final class DeveloperDashboardServer {
         DeveloperOverlayManager.apiLogLines().forEach(line -> apiArray.add(line));
         payload.add("apiLogs", apiArray);
         return payload;
-    }
-
-    private static GpuBackendType resolveDashboardGpuBackend(GpuBackendPreference configuredPreference) {
-        if (MultithreadingConfig.CONFIG == null || !MultithreadingConfig.CONFIG.enableGpuAcceleration) {
-            return GpuBackendType.CPU;
-        }
-        return GpuBackendRouter.selectBackend(
-            "dashboard",
-            configuredPreference,
-            true,
-            OpenCLManager.hasExecutableRuntime(),
-            true,
-            VulkanExecutionSupport.hasExecutableRuntime()
-        ).backendType();
-    }
-
-    private static String resolveDashboardGpuDeviceName(GpuBackendType backendType, GPUMonitor.GPUStatus gpuStatus) {
-        return switch (backendType) {
-            case VULKAN -> VulkanExecutionSupport.hasExecutableRuntime() ? VulkanExecutionSupport.deviceName() : "";
-            case OPENCL -> gpuStatus != null ? gpuStatus.deviceName() : "";
-            case CPU -> "";
-        };
     }
 
     private static String resolveDashboardDisplayName() {
@@ -1939,15 +1580,6 @@ public final class DeveloperDashboardServer {
     private static JsonObject toJson(DeveloperOverlayManager.OverlaySnapshot snapshot) {
         JsonObject json = new JsonObject();
         json.addProperty("timestamp", snapshot.timestamp());
-        json.addProperty("gpuAvailable", snapshot.gpuAvailable());
-        json.addProperty("gpuMemoryUtil", snapshot.gpuMemoryUtil());
-        json.addProperty("gpuComputeUtil", snapshot.gpuComputeUtil());
-        json.addProperty("gpuTemperature", snapshot.gpuTemperature());
-        json.addProperty("gpuVramBudgetBytes", snapshot.gpuVramBudgetBytes());
-        json.addProperty("gpuVramUsedBytes", snapshot.gpuVramUsedBytes());
-        json.addProperty("gpuSystemUsageRatio", snapshot.gpuSystemUsageRatio());
-
-        json.addProperty("deviceName", snapshot.deviceName());
         json.addProperty("queueDepth", snapshot.queueDepth());
         json.addProperty("parallelActiveSlices", snapshot.parallelActiveSlices());
         json.addProperty("totalWork", snapshot.totalWork());
@@ -1957,8 +1589,6 @@ public final class DeveloperDashboardServer {
         json.addProperty("desiredBackgroundWorkers", snapshot.desiredBackgroundWorkers());
         json.addProperty("schedulerExecRate", snapshot.schedulerExecRate());
         json.addProperty("cpuSystemLoad", snapshot.cpuSystemLoad());
-        json.addProperty("fallbackTotal", snapshot.fallbackTotal());
-        json.addProperty("fallbackRecent", snapshot.fallbackRecent());
         return json;
     }
 
@@ -1995,9 +1625,6 @@ public final class DeveloperDashboardServer {
             obj.addProperty("type", event.type().name());
             obj.addProperty("message", event.message());
             obj.addProperty("queueDepth", event.queueDepth());
-            obj.addProperty("gpuMemoryUtil", event.gpuMemoryUtil());
-            obj.addProperty("gpuComputeUtil", event.gpuComputeUtil());
-            obj.addProperty("gpuTemperature", event.gpuTemperature());
             obj.addProperty("modId", event.modId());
             array.add(obj);
         });
@@ -2008,6 +1635,23 @@ public final class DeveloperDashboardServer {
         JsonArray array = new JsonArray();
         frames.forEach(frame -> array.add(toJson(frame)));
         return array;
+    }
+
+    private static String resolveCpuModel(SystemInfo system) {
+        if (system != null) {
+            try {
+                String name = system.getHardware().getProcessor().getProcessorIdentifier().getName();
+                if (name != null && !name.isBlank()) {
+                    return name.trim();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        String env = System.getenv("PROCESSOR_IDENTIFIER");
+        if (env != null && !env.isBlank()) {
+            return env.trim();
+        }
+        return System.getProperty("os.arch", "Unknown CPU");
     }
 
     private static JsonObject getSystemInfo() {
@@ -2033,7 +1677,7 @@ public final class DeveloperDashboardServer {
             info.addProperty("ram", maxMemory == Long.MAX_VALUE ? "Unlimited" : String.format("%.1f GB", maxMemory / (1024.0 * 1024.0 * 1024.0)));
         }
         int cores = Runtime.getRuntime().availableProcessors();
-        String cpuModel = org.admany.quantified.core.common.opencl.gpu.probe.HardwareProbeService.getCPUNameFromSystem();
+        String cpuModel = resolveCpuModel(system);
         info.addProperty("cpu", cpuModel + " (" + cores + " cores)");
         if (system != null) {
             try {
@@ -2048,30 +1692,6 @@ public final class DeveloperDashboardServer {
             } catch (Throwable ignored) {
             }
         }
-        // GPU: Use the device name from GPUMonitor (updated from OpenGL renderer)
-        DeveloperOverlayManager.DeveloperDiagnosticsView diagnostics = DeveloperOverlayManager.diagnosticsView();
-        String gpu = diagnostics.snapshot().deviceName();
-        if (gpu == null || gpu.isEmpty() || gpu.equals("Unknown GPU")) {
-            gpu = "GPU (OpenGL renderer not yet available)";
-        }
-        info.addProperty("gpu", gpu);
-        if (system != null) {
-            try {
-                JsonArray gpuList = new JsonArray();
-                for (GraphicsCard card : system.getHardware().getGraphicsCards()) {
-                    JsonObject gpuEntry = new JsonObject();
-                    gpuEntry.addProperty("name", card.getName());
-                    gpuEntry.addProperty("vendor", card.getVendor());
-                    gpuEntry.addProperty("vramBytes", card.getVRam());
-                    gpuEntry.addProperty("versionInfo", card.getVersionInfo());
-                    gpuList.add(gpuEntry);
-                }
-                if (gpuList.size() > 0) {
-                    info.add("gpuList", gpuList);
-                }
-            } catch (Throwable ignored) {
-            }
-        }
         double cpuTemperature = readCpuTemperature(system);
         if (!Double.isNaN(cpuTemperature) && cpuTemperature > 0.0) {
             info.addProperty("cpuTemperature", cpuTemperature);
@@ -2079,14 +1699,6 @@ public final class DeveloperDashboardServer {
         double cpuUsage = readCpuLoad(system);
         if (!Double.isNaN(cpuUsage) && cpuUsage >= 0.0d) {
             info.addProperty("cpuUsage", cpuUsage);
-        }
-        double gpuTemperature = resolveGpuTemperature(system, diagnostics);
-        if (!Double.isNaN(gpuTemperature) && gpuTemperature > 0.0d) {
-            info.addProperty("gpuTemperature", gpuTemperature);
-        }
-        double gpuUsage = diagnostics.snapshot().gpuSystemUsageRatio();
-        if (!Double.isNaN(gpuUsage) && gpuUsage >= 0.0d) {
-            info.addProperty("gpuUsage", gpuUsage);
         }
         JsonArray storage = new JsonArray();
         List<JsonObject> drives = new ArrayList<>();
@@ -2178,27 +1790,6 @@ public final class DeveloperDashboardServer {
         } catch (Throwable ignored) {
         }
         return cached;
-    }
-
-    private static double resolveGpuTemperature(SystemInfo system,
-                                                DeveloperOverlayManager.DeveloperDiagnosticsView diagnostics) {
-        GpuTelemetryService.TelemetrySample telemetrySample = GpuTelemetryService.getInstance().latestSample();
-        if (telemetrySample != null && telemetrySample.temperatureC() > 0.0d) {
-            return telemetrySample.temperatureC();
-        }
-        if (diagnostics != null) {
-            double overlayTemp = diagnostics.snapshot().gpuTemperature();
-            if (overlayTemp > 0.0d) {
-                return overlayTemp;
-            }
-        }
-        if (isLinux(system)) {
-            double hwmonTemp = LinuxHwmonSensors.readGpuTemperature();
-            if (!Double.isNaN(hwmonTemp) && hwmonTemp > 0.0d) {
-                return hwmonTemp;
-            }
-        }
-        return Double.NaN;
     }
 
     private static boolean isLinux(SystemInfo system) {
@@ -2350,84 +1941,6 @@ public final class DeveloperDashboardServer {
             sb.append(" (").append(arch).append(")");
         }
         return sb.toString();
-    }
-
-    private static final class LinuxHwmonSensors {
-        private static final Path HWMON_ROOT = Paths.get("/sys/class/hwmon");
-        private static final String[] GPU_HINTS = {"amdgpu", "nvidia", "radeon", "gpu"};
-
-        private LinuxHwmonSensors() {
-        }
-
-        static double readGpuTemperature() {
-            try {
-                if (!Files.isDirectory(HWMON_ROOT)) {
-                    return Double.NaN;
-                }
-                try (DirectoryStream<Path> dirs = Files.newDirectoryStream(HWMON_ROOT, "hwmon*")) {
-                    for (Path dir : dirs) {
-                        String name = readFirstLine(dir.resolve("name"));
-                        if (!isGpuDevice(name)) {
-                            continue;
-                        }
-                        double value = readFirstTemperature(dir);
-                        if (!Double.isNaN(value) && value > 0.0d) {
-                            return value;
-                        }
-                    }
-                }
-            } catch (IOException | SecurityException ignored) {
-            }
-            return Double.NaN;
-        }
-
-        private static boolean isGpuDevice(String name) {
-            if (name == null) {
-                return false;
-            }
-            String lower = name.toLowerCase(Locale.ROOT);
-            for (String hint : GPU_HINTS) {
-                if (lower.contains(hint)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private static double readFirstTemperature(Path dir) throws IOException {
-            try (DirectoryStream<Path> files = Files.newDirectoryStream(dir, "temp*_input")) {
-                for (Path file : files) {
-                    double parsed = parseTemperature(readFirstLine(file));
-                    if (!Double.isNaN(parsed)) {
-                        return parsed;
-                    }
-                }
-            }
-            return Double.NaN;
-        }
-
-        private static double parseTemperature(String raw) {
-            if (raw == null || raw.isBlank()) {
-                return Double.NaN;
-            }
-            try {
-                double value = Double.parseDouble(raw.trim());
-                return value > 1000d ? value / 1000d : value;
-            } catch (NumberFormatException ignored) {
-                return Double.NaN;
-            }
-        }
-
-        private static String readFirstLine(Path file) {
-            if (file == null || !Files.isRegularFile(file)) {
-                return null;
-            }
-            try (BufferedReader reader = Files.newBufferedReader(file)) {
-                return reader.readLine();
-            } catch (IOException ignored) {
-                return null;
-            }
-        }
     }
 
     private static String formatBytes(long bytes) {
@@ -4322,7 +3835,6 @@ public final class DeveloperDashboardServer {
         final String modId;
         String displayName;
         long taskEvents;
-        long gpuEvents;
         long parallelEvents;
         long multithreadingEvents;
         long otherEvents;
@@ -4335,7 +3847,6 @@ public final class DeveloperDashboardServer {
         long cacheEvictions;
         long diskBytes;
         long ramBytes;
-        long peakVramBytes;
         int queueDepth;
         double tasksPerSecond;
         long lastSeenMs;

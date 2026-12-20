@@ -11,21 +11,12 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.server.level.ServerPlayer;
-import org.admany.quantified.api.compute.GpuBackendPreference;
-import org.admany.quantified.api.compute.GpuBackendType;
 import org.admany.quantified.core.common.commands.QuantifiedCommandService;
 import org.admany.quantified.core.forge.commands.ForgeCommandDevAccess;
 import org.admany.quantified.core.common.config.MultithreadingConfig;
 import org.admany.quantified.core.common.dev.DeveloperFeatures;
-import org.admany.quantified.core.common.gpu.backend.GpuBackendRouter;
-import org.admany.quantified.core.common.gpu.backend.VulkanExecutionSupport;
-import org.admany.quantified.core.common.gpu.backend.VulkanProbeScheduler;
-import org.admany.quantified.core.common.opencl.core.OpenCLManager;
-import org.admany.quantified.core.common.opencl.core.OpenCLRuntime;
-import org.admany.quantified.core.common.opencl.gpu.HardwareDetector;
 import org.admany.quantified.core.common.telemetry.Metrics;
 import org.admany.quantified.core.common.telemetry.TelemetryService;
-import org.admany.quantified.core.common.gpu.backend.VulkanRuntime;
 import org.admany.quantified.core.common.platform.QuantifiedCoreRuntime;
 
 import java.lang.reflect.Constructor;
@@ -55,15 +46,12 @@ public final class QuantifiedCommand {
                 .then(literal("stats").executes(QuantifiedCommand::stats))
                 .then(literal("config").then(literal("reload").executes(QuantifiedCommand::reloadConfig)))
                 .then(literal("mods").executes(QuantifiedCommand::mods))
-                .then(literal("gpu").executes(QuantifiedCommand::gpuStatus))
                 .then(literal("dev")
                     .then(literal("spotlight")
                         .executes(ctx -> toggleDeveloper(ctx, DeveloperToggle.SPOTLIGHT, ToggleAction.TOGGLE))
                         .then(argument("state", StringArgumentType.word())
                             .executes(ctx -> toggleDeveloper(ctx, DeveloperToggle.SPOTLIGHT, ToggleAction.EXPLICIT))))
-                    .then(literal("status").executes(QuantifiedCommand::developerStatus))
-                    .then(literal("opencl-probe").executes(QuantifiedCommand::developerOpenCLProbe))
-                    .then(literal("vulkan-probe").executes(QuantifiedCommand::developerVulkanProbe)))
+                    .then(literal("status").executes(QuantifiedCommand::developerStatus)))
             );
             LOGGER.info("Quantified command tree registered for Forge omni bootstrap");
         } catch (Throwable t) {
@@ -262,101 +250,6 @@ public final class QuantifiedCommand {
         return 1;
     }
 
-    private static int gpuStatus(CommandContext<CommandSourceStack> context) {
-        LOGGER.info("Executing /quantified gpu");
-        OpenCLManager.RuntimeStatus openclStatus = OpenCLManager.runtimeStatus();
-        OpenCLRuntime.ProbeSnapshot openclProbeSnapshot = OpenCLRuntime.probeSnapshot();
-        boolean vulkanBindingsPresent = VulkanRuntime.hasBindings();
-        VulkanRuntime.RuntimeMode vulkanRuntimeMode = VulkanRuntime.runtimeMode();
-        boolean vulkanProbeRuntimePresent = VulkanRuntime.hasProbeRuntime();
-        VulkanRuntime.AvailabilitySnapshot vulkanSnapshot = VulkanRuntime.snapshot();
-        boolean vulkanHardwareDetected = !vulkanSnapshot.devices().isEmpty();
-        if (vulkanProbeRuntimePresent && !vulkanHardwareDetected && !VulkanExecutionSupport.isProbeRunning()) {
-            VulkanProbeScheduler.triggerProbe("command:gpu-status");
-        }
-        boolean vulkanRuntimeInitialized = VulkanExecutionSupport.isRuntimeReady();
-        String vulkanFailureReason = VulkanExecutionSupport.failureReason();
-        if ((vulkanFailureReason == null || vulkanFailureReason.isBlank()) && vulkanRuntimeMode == VulkanRuntime.RuntimeMode.ISOLATED) {
-            vulkanFailureReason = "Using isolated bundled Vulkan runtime for this Minecraft version";
-        }
-        boolean vulkanProbeAvailable = VulkanRuntime.isAvailable() || vulkanRuntimeMode == VulkanRuntime.RuntimeMode.ISOLATED;
-        GpuBackendType activeBackend = GpuBackendRouter.selectBackend(
-            "dashboard",
-            null,
-            true,
-            OpenCLManager.hasExecutableRuntime(),
-            true,
-            VulkanExecutionSupport.hasExecutableRuntime()
-        ).backendType();
-        GpuBackendPreference preferredBackend = GpuBackendRouter.getDefaultPreference();
-
-        sendInfo(context.getSource(), "GPU Acceleration Status");
-        sendInfo(context.getSource(), "Preferred: " + preferredBackend.displayLabel() + " | Active: " + backendLabel(activeBackend));
-
-        if (vulkanProbeAvailable) {
-            sendSuccess(context.getSource(), "Vulkan: Probe Succeeded");
-            sendInfo(context.getSource(), "Vulkan device: " + VulkanExecutionSupport.deviceName());
-            sendInfo(context.getSource(), "Vulkan runtime: " + (vulkanBindingsPresent ? "Native" : "Isolated bundled") + " | " + (vulkanRuntimeInitialized ? "Ready" : "Deferred until first use"));
-        } else if (vulkanHardwareDetected) {
-            VulkanRuntime.ProbeDeviceInfo device = vulkanSnapshot.devices().get(0);
-            sendWarn(context.getSource(), "Vulkan: Hardware detected, runtime execution unavailable");
-            sendInfo(context.getSource(), "Vulkan device: " + device.name());
-            sendWarn(context.getSource(), "Vulkan reason: " + fallbackReason(vulkanFailureReason));
-        } else if (vulkanProbeRuntimePresent) {
-            sendWarn(context.getSource(), "Vulkan: Probe queued");
-            sendWarn(context.getSource(), "Vulkan reason: " + fallbackReason(vulkanFailureReason));
-        } else {
-            sendWarn(context.getSource(), "Vulkan: Not Available");
-            sendWarn(context.getSource(), "Vulkan reason: " + fallbackReason(vulkanFailureReason));
-        }
-
-        if (OpenCLManager.hasExecutableRuntime()) {
-            sendSuccess(context.getSource(), "OpenCL: Available");
-            var status = OpenCLManager.getGPUStatus();
-            if (status != null) {
-                long cacheUsedMb = Math.max(0L, status.usedVramBytes()) / (1024 * 1024);
-                long cacheBudgetMb = Math.max(1L, status.totalVramBytes()) / (1024 * 1024);
-                double vramUsage = status.memoryUtilization() * 100.0;
-                double systemUsage = status.systemUsageRatio() * 100.0;
-                double computeUsage = status.computeUtilization() * 100.0;
-                double temperature = status.temperatureC();
-                sendInfo(context.getSource(), String.format(
-                    "OpenCL cache: %d/%d MB (%.1f%%) | System VRAM: %.1f%% | Compute: %.1f%% | Temp: %.1fC",
-                    cacheUsedMb, cacheBudgetMb, vramUsage, systemUsage, computeUsage, temperature));
-            } else {
-                OpenCLRuntime.ProbeDeviceInfo device = openclProbeSnapshot.devices().isEmpty()
-                    ? null : openclProbeSnapshot.devices().get(0);
-                sendInfo(context.getSource(), "OpenCL runtime: Isolated bundled runtime");
-                if (device != null) {
-                    sendInfo(context.getSource(), "OpenCL device: " + device.name() + " | Vendor: " + device.vendor()
-                        + " | Type: " + device.type());
-                }
-            }
-        } else if (!openclProbeSnapshot.devices().isEmpty()) {
-            OpenCLRuntime.ProbeDeviceInfo device = openclProbeSnapshot.devices().get(0);
-            sendWarn(context.getSource(), "OpenCL: Hardware detected, runtime execution unavailable");
-            sendInfo(context.getSource(), "OpenCL device: " + device.name() + " | Vendor: " + device.vendor()
-                + " | Type: " + device.type());
-            sendWarn(context.getSource(), "OpenCL reason: " + fallbackReason(openclStatus.failureReason()));
-        } else {
-            sendWarn(context.getSource(), "OpenCL: Not Available");
-            sendWarn(context.getSource(), "OpenCL reason: " + fallbackReason(openclStatus.failureReason()));
-
-            HardwareDetector.HardwareStatus hwStatus = HardwareDetector.detailedDetect();
-            sendInfo(context.getSource(), String.format("OpenCL confidence: %.0f%% | GPU confidence: %.0f%%",
-                hwStatus.getOpenCLConfidence() * 100, hwStatus.getGPUConfidence() * 100));
-            boolean contextOk = hwStatus.getDetectionResults().isContextCreationSuccessful();
-            sendInfo(context.getSource(), "OpenCL context test: " + (contextOk ? "PASS" : "FAIL"));
-
-            String reason = fallbackReason(openclStatus.failureReason()).toLowerCase();
-            if (reason.contains("binding") || reason.contains("no java opencl")) {
-                sendInfo(context.getSource(), "Tip: Include the LWJGL OpenCL binding in the mod classpath or run without the sandboxing launcher.");
-            }
-        }
-
-        return 1;
-    }
-
     private static int toggleDeveloper(CommandContext<CommandSourceStack> context, DeveloperToggle toggle, ToggleAction action) {
         if (!requireAdmin(context)) {
             return 0;
@@ -379,14 +272,6 @@ public final class QuantifiedCommand {
         return 1;
     }
 
-    private static String backendLabel(GpuBackendType backendType) {
-        return switch (backendType) {
-            case CPU -> "CPU";
-            case OPENCL -> "OpenCL";
-            case VULKAN -> "Vulkan";
-        };
-    }
-
     private static int developerStatus(CommandContext<CommandSourceStack> context) {
         if (!requireAdmin(context)) {
             return 0;
@@ -395,64 +280,6 @@ public final class QuantifiedCommand {
         sendInfo(context.getSource(), "Developer Features");
         sendInfo(context.getSource(), "Mode: " + flag(DeveloperFeatures.isDeveloperModeEnabled()));
         sendInfo(context.getSource(), "Hints: ALWAYS ON | Spotlight: " + flag(DeveloperFeatures.isModSpotlightEnabled()));
-        return 1;
-    }
-
-    private static int developerOpenCLProbe(CommandContext<CommandSourceStack> context) {
-        if (!requireAdmin(context)) {
-            return 0;
-        }
-        if (!DeveloperFeatures.isDeveloperModeEnabled()) {
-            sendError(context.getSource(), "Developer mode is not enabled");
-            return 0;
-        }
-
-        sendInfo(context.getSource(), "Starting OpenCL probe in background...");
-        DeveloperFeatures.runOpenCLProbe().whenComplete((success, ex) -> {
-            if (ex != null) {
-                sendError(context.getSource(), "OpenCL probe failed: " + ex.getMessage());
-                return;
-            }
-            if (Boolean.TRUE.equals(success)) {
-                sendSuccess(context.getSource(), "OpenCL acceleration initialized successfully");
-            } else {
-                String reason = fallbackReason(OpenCLManager.runtimeStatus().failureReason());
-                OpenCLRuntime.ProbeSnapshot probeSnapshot = OpenCLRuntime.probeSnapshot();
-                if (!probeSnapshot.devices().isEmpty()) {
-                    OpenCLRuntime.ProbeDeviceInfo device = probeSnapshot.devices().get(0);
-                    sendWarn(context.getSource(), "OpenCL hardware was detected (" + device.name()
-                        + "), but runtime execution is unavailable: " + reason);
-                } else {
-                    sendWarn(context.getSource(), "OpenCL acceleration is not available on this system: " + reason);
-                }
-            }
-        });
-        return 1;
-    }
-
-    private static int developerVulkanProbe(CommandContext<CommandSourceStack> context) {
-        if (!requireAdmin(context)) {
-            return 0;
-        }
-        if (!DeveloperFeatures.isDeveloperModeEnabled()) {
-            sendError(context.getSource(), "Developer mode is not enabled");
-            return 0;
-        }
-
-        sendInfo(context.getSource(), "Starting Vulkan probe in background...");
-        DeveloperFeatures.runVulkanProbe().whenComplete((success, ex) -> {
-            if (ex != null) {
-                sendError(context.getSource(), "Vulkan probe failed: " + ex.getMessage());
-                return;
-            }
-            if (Boolean.TRUE.equals(success)) {
-                sendSuccess(context.getSource(), "Vulkan probe succeeded on " + VulkanExecutionSupport.deviceName());
-                sendInfo(context.getSource(), "Vulkan runtime will initialize on first use");
-            } else {
-                String reason = fallbackReason(VulkanExecutionSupport.failureReason());
-                sendWarn(context.getSource(), "Vulkan acceleration is not available on this system: " + reason);
-            }
-        });
         return 1;
     }
 

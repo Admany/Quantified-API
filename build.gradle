@@ -99,7 +99,7 @@ tasks.register('buildOmniJar', Jar) {
     dependsOn 'buildForgeWide', 'buildFabricWide', 'buildNeoForgeWide', 'buildFabric26', 'buildForge26', 'buildForge1201', 'buildForge121x', 'buildFabric1201', 'buildFabric121x', 'buildNeoForge121x', 'buildNeoForge26'
 
     archiveFileName.set("quantified api-omni-${project.findProperty('mod_version') ?: 'dev'}.jar")
-    destinationDirectory.set(file('libs'))
+    destinationDirectory.set(file(project.findProperty('omni_output_dir') ?: 'libs'))
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
     def forgeWideJar = file("platforms/forge/omni-base/build/libs/quantified api-forge-wide-${project.findProperty('mod_version') ?: 'dev'}.jar")
@@ -124,15 +124,9 @@ tasks.register('buildOmniJar', Jar) {
         include 'pack.mcmeta'
         include 'org/admany/quantified/core/forge/**'
         exclude 'org/admany/quantified/core/forge/wide/ForgeCommandDevAccessLegacy.class'
-        exclude 'org/lwjgl/**'
-        include 'quantified/embedded/vulkanProbe/**'
-        include 'quantified/embedded/openclProbe/**'
     }
     from({ zipTree(neoforgeWideJar) }) {
         exclude 'META-INF/MANIFEST.MF'
-        exclude 'quantified/embedded/vulkanProbe/**'
-        exclude 'quantified/embedded/openclProbe/**'
-        exclude 'org/lwjgl/**'
         exclude 'org/admany/quantified/core/common/**'
         exclude 'org/admany/quantified/core/forge/**'
         exclude 'org/admany/quantified/core/fabric/**'
@@ -179,34 +173,6 @@ tasks.register('buildOmniJar', Jar) {
             'Implementation-Title': 'quantified-api-omni',
             'Implementation-Version': (project.findProperty('mod_version') ?: 'dev')
         )
-    }
-}
-
-tasks.register('verifyOmniGpuNatives') {
-    group = 'verification'
-    description = 'Verifies that the omni jar embeds Windows and Linux LWJGL natives for isolated GPU runtimes.'
-    dependsOn tasks.named('buildOmniJar')
-
-    doLast {
-        def omniJar = tasks.named('buildOmniJar').get().archiveFile.get().asFile
-        def requiredNatives = [
-            'lwjgl-3.3.3-natives-windows.jar.bin',
-            'lwjgl-3.3.3-natives-linux.jar.bin',
-            'lwjgl-3.3.3-natives-linux-arm64.jar.bin'
-        ]
-        def missing = []
-        ['openclProbe', 'vulkanProbe'].each { probe ->
-            requiredNatives.each { nativeJar ->
-                def entry = "quantified/embedded/${probe}/lib/${nativeJar}"
-                if (zipTree(omniJar).matching { include entry }.isEmpty()) {
-                    missing.add(entry)
-                }
-            }
-        }
-        if (!missing.isEmpty()) {
-            throw new GradleException("Omni jar is missing cross-platform GPU natives: ${missing.join(', ')}")
-        }
-        logger.lifecycle("Verified Windows, Linux x64, and Linux ARM64 GPU natives in ${omniJar.name}")
     }
 }
 

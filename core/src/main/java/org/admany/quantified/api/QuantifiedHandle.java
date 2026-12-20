@@ -110,8 +110,6 @@ public final class QuantifiedHandle {
             task.autoPriority(),
             task.threadSafe(),
             task.timeout().orElse(null),
-            task.gpuPreferred(),
-            task.gpuRequired(),
             task.batchKey(),
             task.work()
         );
@@ -124,7 +122,7 @@ public final class QuantifiedHandle {
                                                Duration timeout,
                                                String batchKey,
                                                Supplier<T> work) {
-        return submitTaskInternal(taskName, priority, autoPriority, threadSafe, timeout, false, false, batchKey, work);
+        return submitTaskInternal(taskName, priority, autoPriority, threadSafe, timeout, batchKey, work);
     }
 
     private <T> CompletableFuture<T> submitTaskInternal(String taskName,
@@ -132,8 +130,6 @@ public final class QuantifiedHandle {
                                                         boolean autoPriority,
                                                         boolean threadSafe,
                                                         Duration timeout,
-                                                        boolean gpuPreferred,
-                                                        boolean gpuRequired,
                                                         String batchKey,
                                                         Supplier<T> work) {
         ensureReady();
@@ -150,34 +146,14 @@ public final class QuantifiedHandle {
         final long startTimeNanos = System.nanoTime();
         TaskScheduler.recordExternalCpuTask();
         String explicitBatchKey = normalizeBatchKey(batchKey);
-        boolean uniqueCpuPath = explicitBatchKey == null && !gpuPreferred && !gpuRequired;
+        boolean uniqueCpuPath = explicitBatchKey == null;
         TaskMetadata metadata;
-        if (!gpuPreferred && !gpuRequired) {
-            if (threadSafe && explicitBatchKey != null) {
-                metadata = TaskMetadata.batchableAffinity(explicitBatchKey, 12, 48);
-            } else {
-                metadata = TaskMetadata.NON_BATCHABLE;
-            }
+        if (threadSafe && explicitBatchKey != null) {
+            metadata = TaskMetadata.batchableAffinity(explicitBatchKey, 12, 48);
         } else {
-            TaskMetadata.Builder metadataBuilder = TaskMetadata.builder();
-            if (threadSafe) {
-                String affinity = explicitBatchKey != null ? explicitBatchKey : taskName;
-                metadataBuilder.affinityKey(affinity);
-                metadataBuilder.batchable(true);
-                metadataBuilder.preferredBatchSize(12);
-                metadataBuilder.maximumBatchSize(48);
-            } else {
-                metadataBuilder.batchable(false);
-            }
-            if (gpuPreferred) {
-                metadataBuilder.gpuPreferred(true);
-            }
-            if (gpuRequired) {
-                metadataBuilder.gpuRequired(true);
-            }
-            metadata = metadataBuilder.build();
+            metadata = TaskMetadata.NON_BATCHABLE;
         }
-        long key = resolveTaskKey(taskName, resolvedPriority, threadSafe, gpuPreferred, gpuRequired, metadata, explicitBatchKey != null);
+        long key = resolveTaskKey(taskName, resolvedPriority, threadSafe, metadata, explicitBatchKey != null);
         CompletableFuture<T> future = uniqueCpuPath && timeout == null
             ? AsyncManager.submitUniqueSync(
                 key,
@@ -475,8 +451,6 @@ public final class QuantifiedHandle {
     private long resolveTaskKey(String taskName,
                                 PriorityTaskType priority,
                                 boolean threadSafe,
-                                boolean gpuPreferred,
-                                boolean gpuRequired,
                                 TaskMetadata metadata,
                                 boolean stableAffinityKey) {
         String affinity = metadata != null ? metadata.affinityKey() : "";
@@ -493,8 +467,6 @@ public final class QuantifiedHandle {
             hash = 31L * hash + (priority != null ? priority.ordinal() + 1 : 0);
         }
         hash = 31L * hash + (threadSafe ? 1 : 0);
-        hash = 31L * hash + (gpuPreferred ? 1 : 0);
-        hash = 31L * hash + (gpuRequired ? 1 : 0);
         return hash;
     }
 

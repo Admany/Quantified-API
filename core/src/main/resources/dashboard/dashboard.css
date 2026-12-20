@@ -1162,18 +1162,6 @@ body::before {
     background: rgba(184, 77, 77, 0.1);
 }
 
-.status-pill.vulkan {
-    color: #cf4747;
-    border-color: rgba(207, 71, 71, 0.28);
-    background: rgba(207, 71, 71, 0.12);
-}
-
-.status-pill.opencl {
-    color: #2c8f5d;
-    border-color: rgba(44, 143, 93, 0.26);
-    background: rgba(44, 143, 93, 0.12);
-}
-
 .status-pill.cpu {
     color: var(--text-secondary);
     border-color: var(--border-soft);

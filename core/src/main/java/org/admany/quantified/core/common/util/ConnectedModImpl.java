@@ -70,17 +70,6 @@ public class ConnectedModImpl implements ConnectedMod {
         return QuantifiedAPI.cache(modId, cacheName);
     }
 
-    /**
-     * Submit a batch of tasks with smart grouping by resource hints - automatically groups tasks by CPU/GPU requirements
-     * and executes them efficiently. Perfect for when you got a bunch of similar tasks to run.
-     */
-    public static <R> CompletableFuture<java.util.List<R>> submitBatch(
-            String batchName,
-            java.util.List<org.admany.quantified.core.common.util.TaskScheduler.TaskBatchItem<R>> tasks,
-            java.util.function.Function<org.admany.quantified.core.common.util.TaskScheduler.TaskBatchItem<R>, org.admany.quantified.core.common.util.TaskScheduler.ResourceHint> groupBy) {
-        return org.admany.quantified.core.common.util.TaskScheduler.submitBatch("quantified-api", batchName, tasks, groupBy);
-    }
-
     @Override
     public void disconnect() {
         disconnected = true;
@@ -153,8 +142,7 @@ public class ConnectedModImpl implements ConnectedMod {
     // ===== BUILDER IMPLEMENTATIONS =====
 
     /**
-     * Task builder that handles async work with intelligent CPU/GPU routing.
-     * Automatically decides whether to use CPU or GPU based on your hints and hardware.
+     * Task builder that handles async work with CPU scheduling.
      * Includes retry logic, progress callbacks, and resource estimation for optimal performance.
      */
 
@@ -162,7 +150,7 @@ public class ConnectedModImpl implements ConnectedMod {
         private final String name;
         private Duration timeout = Duration.ofSeconds(30);
         private int maxRetries = 3;
-        private long vramBytes = 0;
+        private long dataBytes = 0;
         private int computeUnits = 0;
         private java.util.function.Consumer<Double> progressCallback;
         private java.util.function.Consumer<Throwable> failureCallback;
@@ -193,8 +181,8 @@ public class ConnectedModImpl implements ConnectedMod {
         }
 
         @Override
-        public QuantifiedTaskBuilder resourceEstimate(long vramBytes, int computeUnits) {
-            this.vramBytes = vramBytes;
+        public QuantifiedTaskBuilder resourceEstimate(long dataBytes, int computeUnits) {
+            this.dataBytes = dataBytes;
             this.computeUnits = computeUnits;
             return this;
         }
@@ -235,9 +223,7 @@ public class ConnectedModImpl implements ConnectedMod {
             // Create a unique task key for this mod and task name - helps with deduplication and tracking your tasks
             long taskKey = (modId.hashCode() * 31L + name.hashCode()) & 0x7FFFFFFFFFFFFFFFL;
 
-            // Use TaskScheduler for intelligent CPU/GPU routing - automatically routes tasks to CPU or GPU based on data size, complexity, and hardware
-            // Smart heuristics that learn from your workload patterns for maximum performance gains
-            long dataSizeBytes = Math.max(1024, vramBytes); // Minimum 1KB, use VRAM estimate
+            long dataSizeBytes = Math.max(1024, dataBytes);
             int parallelUnits = Math.max(1, computeUnits); // Minimum 1 unit, use compute units estimate
 
             // Create retry wrapper for the work
@@ -268,7 +254,6 @@ public class ConnectedModImpl implements ConnectedMod {
                 name,
                 taskKey,
                 retryWork, // CPU implementation with retry
-                null, // No GPU implementation available in frontend API
                 dataSizeBytes,
                 parallelUnits,
                 org.admany.quantified.core.common.util.TaskScheduler.TaskComplexity.MODERATE,
@@ -484,7 +469,7 @@ public class ConnectedModImpl implements ConnectedMod {
                 // Condition requires refresh, continue to compute
             }
 
-            // Not cached or condition requires refresh, compute and cache with intelligent CPU/GPU routing - hybrid tasks are typically more complex
+            // Not cached or condition requires refresh, compute and cache - hybrid tasks are typically more complex
             long taskKey = (modId.hashCode() * 31L + name.hashCode()) & 0x7FFFFFFFFFFFFFFFL;
 
             // Estimate task characteristics - hybrid tasks are typically more complex
@@ -496,7 +481,6 @@ public class ConnectedModImpl implements ConnectedMod {
                 name + "_hybrid",
                 taskKey,
                 work, // CPU implementation
-                null, // No GPU implementation available in frontend API
                 dataSizeBytes,
                 parallelUnits,
                 org.admany.quantified.core.common.util.TaskScheduler.TaskComplexity.MODERATE,
@@ -656,11 +640,11 @@ public class ConnectedModImpl implements ConnectedMod {
     }
 
     // ===== STATISTICS IMPLEMENTATION =====
-    // Real-time metrics and performance monitoring - live stats for task throughput, cache hit rates, GPU utilization, and more
+    // Real-time metrics and performance monitoring - live stats for task throughput, cache hit rates, and more
     // Use these numbers to expose dashboards or warn players about performance issues
 
     private static class ModStatisticsImpl implements ModStatistics {
-        // Live performance monitoring with atomic counters - tracks everything from task throughput to GPU utilization
+        // Live performance monitoring with atomic counters - tracks everything from task throughput to cache hit rates
         // isThrottled() turns true when the queue backs up (>10 outstanding tasks) - use this to warn players
         private final String modId;
         private final String version;
@@ -676,9 +660,6 @@ public class ConnectedModImpl implements ConnectedMod {
         private final AtomicLong cacheMisses = new AtomicLong();
         private final AtomicLong totalCacheEntries = new AtomicLong();
         private final AtomicLong totalCacheBytes = new AtomicLong();
-        private final AtomicLong totalGPUTimeNanos = new AtomicLong();
-        private final AtomicLong peakVRAMUsage = new AtomicLong();
-        private final AtomicLong cpuFallbackCount = new AtomicLong();
         private volatile Instant lastActivity = Instant.now();
         private static final long ESTIMATED_ENTRY_BYTES = 512L;
 
@@ -760,25 +741,6 @@ public class ConnectedModImpl implements ConnectedMod {
             }
         }
 
-        @SuppressWarnings("unused")
-        public void recordGPUTime(long nanos) {
-            totalGPUTimeNanos.addAndGet(nanos);
-        }
-
-        @SuppressWarnings("unused")
-        public void recordVRAMUsage(long bytes) {
-            // Update peak atomically
-            long currentPeak;
-            do {
-                currentPeak = peakVRAMUsage.get();
-            } while (bytes > currentPeak && !peakVRAMUsage.compareAndSet(currentPeak, bytes));
-        }
-
-        @SuppressWarnings("unused")
-        public void recordCPUFallback() {
-            cpuFallbackCount.incrementAndGet();
-        }
-
         public void recordPacketSent() {
             packetsSent.incrementAndGet();
             lastActivity = Instant.now();
@@ -821,12 +783,5 @@ public class ConnectedModImpl implements ConnectedMod {
         @Override public long getNetworkErrors() { return 0; }
         @Override public long getNetworkBytesTransferred() { return packetsSent.get() * 1024; } // Estimate
 
-        @Override public Duration getTotalGPUTime() { return Duration.ofNanos(totalGPUTimeNanos.get()); }
-        @Override public long getPeakVRAMUsage() { return peakVRAMUsage.get(); }
-        @Override public double getGPUUtilization() { return 0.0; } // Would be updated by GPU monitor - tracks how hard your graphics card is working
-        @Override public double getCPUFallbackRate() {
-            long total = tasksCompleted.get() + cpuFallbackCount.get();
-            return total > 0 ? (double) cpuFallbackCount.get() / total : 0.0; // How often CPU fallback is used - lower is better for GPU tasks
-        }
     }
 }

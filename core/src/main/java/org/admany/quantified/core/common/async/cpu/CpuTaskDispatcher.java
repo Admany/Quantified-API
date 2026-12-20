@@ -89,9 +89,6 @@ public final class CpuTaskDispatcher {
         if (!metadata.batchable()) {
             return false;
         }
-        if (metadata.gpuPreferred() || metadata.gpuRequired()) {
-            return false;
-        }
         return !metadata.affinityKey().isEmpty();
     }
 

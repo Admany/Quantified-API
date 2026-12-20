@@ -21,7 +21,6 @@ public final class QuantifiedCoreFabric26 implements ModInitializer {
     }
 
     public static void startMain() {
-        org.admany.quantified.core.common.util.LwjglRuntimeTuning.ensureConfigured();
         FabricLoader loader = FabricLoader.getInstance();
         QuantifiedCoreRuntime.bootstrap(
             LOGGER,

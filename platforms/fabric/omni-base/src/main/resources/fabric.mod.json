@@ -8,6 +8,9 @@
     "${mod_authors}"
   ],
   "license": "${mod_license}",
+  "contact": {
+    "homepage": "https://www.blackriftstudios.com/brssla"
+  },
   "icon": "quantifiedapi.png",
   "environment": "*",
   "entrypoints": {

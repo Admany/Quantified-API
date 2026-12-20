@@ -1,7 +1,6 @@
 package org.admany.quantified.core.forge.v26;
 
 import net.minecraftforge.event.RegisterCommandsEvent;
-import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.bus.BusGroup;
@@ -48,7 +47,6 @@ public final class QuantifiedForge26Bootstrap {
 
     private static void onClientSetup(FMLClientSetupEvent event) {
         QuantifiedCoreRuntime.onClientSetup(LOGGER);
-        TickEvent.RenderTickEvent.Pre.BUS.addListener(ignored -> QuantifiedCoreRuntime.onRenderTickStart(LOGGER));
     }
 
     private static void onServerStarting(ServerStartingEvent event) {

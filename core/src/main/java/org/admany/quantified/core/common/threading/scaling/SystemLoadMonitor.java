@@ -1,5 +1,7 @@
 package org.admany.quantified.core.common.threading.scaling;
 
+import org.admany.quantified.core.common.util.RuntimeEnvironment;
+
 import java.lang.management.ManagementFactory;
 import java.lang.management.OperatingSystemMXBean;
 import java.lang.reflect.Method;
@@ -11,11 +13,35 @@ public final class SystemLoadMonitor {
     private static final Method PROCESS_LOAD_METHOD = findMethod("getProcessCpuLoad");
     private static final int LOGICAL_CORES = Runtime.getRuntime().availableProcessors();
     private static final double DEFAULT_CPU_CAP = 0.8;
+    private static final long SAMPLE_INTERVAL_NANOS = RuntimeEnvironment.isAndroid()
+        ? 500_000_000L
+        : 250_000_000L;
+    private static final Object SAMPLE_LOCK = new Object();
+    private static volatile long lastSampleNanos;
+    private static volatile boolean hasSample;
+    private static volatile double cachedSystemLoad = 0.5;
 
     private SystemLoadMonitor() {
     }
 
     public static double currentSystemLoad() {
+        long now = System.nanoTime();
+        if (hasSample && now - lastSampleNanos < SAMPLE_INTERVAL_NANOS) {
+            return cachedSystemLoad;
+        }
+        synchronized (SAMPLE_LOCK) {
+            now = System.nanoTime();
+            if (hasSample && now - lastSampleNanos < SAMPLE_INTERVAL_NANOS) {
+                return cachedSystemLoad;
+            }
+            cachedSystemLoad = readSystemLoad();
+            lastSampleNanos = now;
+            hasSample = true;
+            return cachedSystemLoad;
+        }
+    }
+
+    private static double readSystemLoad() {
         Double value = invokeDouble(SYSTEM_LOAD_METHOD);
         if (value != null && value >= 0.0) {
             return clamp(value);

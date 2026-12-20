@@ -26,7 +26,6 @@ class DeveloperDashboardServerEndpointTest {
         TaskKindTelemetry.recordMultithreading(MOD_ID, "plainWork");
         TaskKindTelemetry.recordParallel(MOD_ID, "parallelWork");
         TaskKindTelemetry.recordBatch(MOD_ID, "parallelWork", 4);
-        TaskKindTelemetry.recordGpu(MOD_ID, "gpuWork");
 
         JsonObject payload = buildModMetricsPayload();
 
@@ -35,24 +34,21 @@ class DeveloperDashboardServerEndpointTest {
 
         JsonObject summary = payload.getAsJsonObject("summary");
         assertThat(summary.get("modsTracked").getAsLong()).isGreaterThanOrEqualTo(1L);
-        assertThat(summary.get("taskEvents").getAsLong()).isGreaterThanOrEqualTo(3L);
-        assertThat(summary.get("gpuEvents").getAsLong()).isGreaterThanOrEqualTo(1L);
+        assertThat(summary.get("taskEvents").getAsLong()).isGreaterThanOrEqualTo(2L);
 
         JsonObject mod = findBy(payload.getAsJsonArray("mods"), "modId", MOD_ID);
         assertThat(mod).isNotNull();
         assertThat(mod.get("displayName").getAsString()).isEqualTo("Dashboard Endpoint Test");
         assertThat(mod.get("online").getAsBoolean()).isTrue();
-        assertThat(mod.get("taskEvents").getAsLong()).isGreaterThanOrEqualTo(3L);
-        assertThat(mod.get("gpuEvents").getAsLong()).isGreaterThanOrEqualTo(1L);
+        assertThat(mod.get("taskEvents").getAsLong()).isGreaterThanOrEqualTo(2L);
         assertThat(mod.get("parallelEvents").getAsLong()).isGreaterThanOrEqualTo(1L);
         assertThat(mod.get("multithreadingEvents").getAsLong()).isGreaterThanOrEqualTo(1L);
         assertThat(mod.get("batchCount").getAsLong()).isGreaterThanOrEqualTo(1L);
         assertThat(mod.get("batchMax").getAsInt()).isGreaterThanOrEqualTo(4);
 
-        JsonObject gpuTask = findBy(payload.getAsJsonArray("tasks"), "taskName", "gpuWork");
-        assertThat(gpuTask).isNotNull();
-        assertThat(gpuTask.get("modId").getAsString()).isEqualTo(MOD_ID);
-        assertThat(gpuTask.get("route").getAsString()).isEqualTo("GPU Accel");
+        JsonObject parallelTask = findBy(payload.getAsJsonArray("tasks"), "taskName", "parallelWork");
+        assertThat(parallelTask).isNotNull();
+        assertThat(parallelTask.get("modId").getAsString()).isEqualTo(MOD_ID);
     }
 
     private static JsonObject buildModMetricsPayload() throws Exception {

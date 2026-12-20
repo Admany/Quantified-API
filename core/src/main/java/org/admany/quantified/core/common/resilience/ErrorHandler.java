@@ -33,7 +33,6 @@ public class ErrorHandler {
         SCHEDULER_UNHEALTHY("System unhealthy", "System health checks failed. Tasks deferred until system recovers."),
 
         // Resource errors
-        GPU_UNAVAILABLE("GPU unavailable", "GPU acceleration requested but no GPU available. Falling back to CPU."),
         MEMORY_INSUFFICIENT("Insufficient memory", "Not enough memory for operation. Free up memory or reduce operation size."),
         CACHE_FULL("Cache capacity exceeded", "Cache is full. Consider increasing cache size or implementing eviction policy."),
 
@@ -144,7 +143,7 @@ public class ErrorHandler {
     private Level determineLogLevel(ErrorType errorType) {
         return switch (errorType) {
             case CIRCUIT_OPEN, CIRCUIT_HALF_OPEN_FAILED, SCHEDULER_OVERLOADED,
-                 SCHEDULER_UNHEALTHY, GPU_UNAVAILABLE, NETWORK_UNAVAILABLE -> Level.WARNING;
+                 SCHEDULER_UNHEALTHY, NETWORK_UNAVAILABLE -> Level.WARNING;
             case RETRY_EXHAUSTED, RETRY_TIMEOUT, BULKHEAD_FULL, BULKHEAD_TIMEOUT,
                  MEMORY_INSUFFICIENT, CACHE_FULL -> Level.SEVERE;
             default -> Level.INFO;
@@ -171,7 +170,6 @@ public class ErrorHandler {
             case RETRY_EXHAUSTED -> "Verify service availability, check network connectivity, or reduce operation complexity.";
             case BULKHEAD_FULL -> "Reduce concurrent operations or increase bulkhead capacity in configuration.";
             case SCHEDULER_OVERLOADED -> "Implement backpressure in task submission or increase scheduler capacity.";
-            case GPU_UNAVAILABLE -> "Ensure GPU drivers are installed and OpenCL is available, or disable GPU acceleration.";
             case MEMORY_INSUFFICIENT -> "Increase JVM heap size (-Xmx) or optimize memory usage in operations.";
             case NETWORK_TIMEOUT -> "Increase timeout values or check network stability.";
             case MOD_NOT_REGISTERED -> "Register the mod with QuantifiedAPI.registerMod() before using API features.";

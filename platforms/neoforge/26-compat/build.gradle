@@ -21,20 +21,6 @@ def minecraft_version_range = project.property('minecraft_version_range_wide_neo
 def neoforge_version = project.property('neoforge_version_26')
 def neoforge_version_range = project.property('neoforge_version_range_26')
 def loader_version_range = project.property('loader_version_range_neoforge_26')
-def lwjglVersion = "3.3.3"
-def lwjglNatives = org.gradle.internal.os.OperatingSystem.current().isWindows() ? "natives-windows" :
-    (org.gradle.internal.os.OperatingSystem.current().isMacOsX() ? "natives-macos" : "natives-linux")
-def probeNativeClassifiers = ["natives-windows", "natives-linux", "natives-linux-arm64"]
-def repoRootDir = file("${rootDir}/../../..")
-def vulkanProbeResourcesDir = layout.buildDirectory.dir('generated/vulkanProbeResources')
-def spirvResourcesDir = new File(repoRootDir, 'build/shared/spirvResources')
-def shaderSourceDir = new File(repoRootDir, 'shared/shaders/src/vulkan')
-def shadercLwjglVersion = "3.3.3"
-
-configurations {
-    gpuBindings
-}
-
 version = project.property('mod_version')
 group = project.property('mod_group_id')
 
@@ -52,8 +38,6 @@ sourceSets {
         }
         resources {
             srcDirs = ['src/main/resources', '../../../core/src/main/resources', 'src/generated/resources']
-            srcDir(vulkanProbeResourcesDir)
-            srcDir(spirvResourcesDir)
         }
     }
     test {
@@ -62,19 +46,6 @@ sourceSets {
         }
         resources {
             srcDirs = []
-        }
-    }
-    vulkanProbe {
-        java {
-            srcDirs = ['../omni-base/src/vulkanProbe/java']
-        }
-        resources {
-            srcDirs = ['../omni-base/src/vulkanProbe/resources']
-        }
-    }
-    shaderCompiler {
-        java {
-            srcDirs = ['../../../shader-compiler/src/main/java']
         }
     }
 }
@@ -112,84 +83,9 @@ dependencies {
     implementation 'com.github.oshi:oshi-core:6.9.1'
     compileOnly 'org.slf4j:slf4j-api:2.0.9'
 
-    compileOnly("org.lwjgl:lwjgl:${lwjglVersion}") { transitive = false }
-    compileOnly("org.lwjgl:lwjgl-opencl:${lwjglVersion}") { transitive = false }
-    compileOnly("org.lwjgl:lwjgl-vulkan:${lwjglVersion}") { transitive = false }
-    gpuBindings("org.lwjgl:lwjgl-opencl:${lwjglVersion}") { transitive = false }
-    gpuBindings("org.lwjgl:lwjgl-vulkan:${lwjglVersion}") { transitive = false }
-
-    vulkanProbeImplementation("org.lwjgl:lwjgl:${lwjglVersion}") { transitive = false }
-    vulkanProbeCompileOnly("org.lwjgl:lwjgl-vulkan:${lwjglVersion}") { transitive = false }
-    vulkanProbeRuntimeOnly("org.lwjgl:lwjgl-vulkan:${lwjglVersion}") { transitive = false }
-    probeNativeClassifiers.each { classifier ->
-        vulkanProbeRuntimeOnly("org.lwjgl:lwjgl:${lwjglVersion}:${classifier}") { transitive = false }
-    }
-
-    shaderCompilerImplementation("org.lwjgl:lwjgl:${shadercLwjglVersion}") { transitive = false }
-    shaderCompilerImplementation("org.lwjgl:lwjgl-shaderc:${shadercLwjglVersion}") { transitive = false }
-    shaderCompilerRuntimeOnly("org.lwjgl:lwjgl:${shadercLwjglVersion}:${lwjglNatives}") { transitive = false }
-    shaderCompilerRuntimeOnly("org.lwjgl:lwjgl-shaderc:${shadercLwjglVersion}:${lwjglNatives}") { transitive = false }
-}
-
-tasks.register('compileVulkanShaders', JavaExec) {
-    dependsOn tasks.named(sourceSets.shaderCompiler.classesTaskName)
-    inputs.dir(shaderSourceDir)
-    outputs.dir(spirvResourcesDir)
-    classpath = sourceSets.shaderCompiler.runtimeClasspath
-    mainClass.set('org.admany.quantified.build.SpirvCompilerEntrypoint')
-    args shaderSourceDir.absolutePath,
-        new File(spirvResourcesDir, 'quantified/shaders/vulkan').absolutePath
-    jvmArgs '-Xmx256m', '-Dorg.lwjgl.system.stackSize=16384'
-}
-
-tasks.register('vulkanProbeJar', Jar) {
-    archiveBaseName.set('quantified-vulkan-probe')
-    archiveClassifier.set('')
-    archiveVersion.set('')
-    from sourceSets.vulkanProbe.output
-    manifest {
-        attributes('Main-Class': 'org.admany.quantified.vulkan.probe.VulkanProbeEntrypoint')
-    }
-}
-
-tasks.register('prepareVulkanProbeResource') {
-    dependsOn tasks.named('vulkanProbeJar')
-    inputs.files(tasks.named('vulkanProbeJar'))
-    inputs.files(configurations.vulkanProbeRuntimeClasspath)
-    outputs.dir(vulkanProbeResourcesDir)
-    doLast {
-        def vulkanProbeLibs = configurations.vulkanProbeRuntimeClasspath.files.findAll { file ->
-            !(file.name.startsWith('lwjgl-vulkan-') && file.name.contains('natives'))
-        }
-        def embeddedDir = vulkanProbeResourcesDir.get().dir('quantified/embedded').asFile
-        def rootDir = new File(embeddedDir, 'vulkanProbe')
-        project.delete(embeddedDir)
-        rootDir.mkdirs()
-
-        copy {
-            from(tasks.named('vulkanProbeJar'))
-            into(rootDir)
-            rename { 'quantified-vulkan-probe.jar.bin' }
-        }
-
-        def libDir = new File(rootDir, 'lib')
-        libDir.mkdirs()
-        copy {
-            from(vulkanProbeLibs)
-            into(libDir)
-            include('*.jar')
-            rename { String originalName -> originalName.endsWith('.jar') ? originalName + '.bin' : originalName }
-        }
-
-        def classpathEntries = ['quantified-vulkan-probe.jar']
-        classpathEntries.addAll(vulkanProbeLibs.collect { "lib/${it.name}" }.sort())
-        new File(rootDir, 'classpath.index').text = classpathEntries.join(System.lineSeparator()) + System.lineSeparator()
-    }
 }
 
 tasks.named('processResources', ProcessResources).configure {
-    dependsOn tasks.named('compileVulkanShaders')
-    dependsOn tasks.named('prepareVulkanProbeResource')
     var replaceProperties = [
         minecraft_version: minecraft_version,
         minecraft_version_range: minecraft_version_range,
@@ -222,12 +118,9 @@ tasks.named('shadowJar', Jar).configure {
     exclude 'net/neoforged/**'
     exclude 'net/minecraftforge/**'
     exclude 'net/minecraft/**'
-    exclude 'org/lwjgl/system/**'
-    exclude 'org/lwjgl/*.class'
     exclude 'windows/**'
     exclude 'linux/**'
     exclude 'macos/**'
-    exclude 'org/lwjgl/vulkan/video/**'
     // Minimize disabled: Shadow's ASM cannot process Java 25 class files.
 }
 

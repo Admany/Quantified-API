@@ -2,7 +2,6 @@ package org.admany.quantified.core.common.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import org.admany.quantified.api.compute.GpuBackendPreference;
 import org.admany.quantified.core.common.util.QuantifiedPaths;
 import org.slf4j.Logger;
 
@@ -55,14 +54,6 @@ public class MultithreadingConfig {
         // === Networking Configuration ===
         public boolean enableNetworking = true; // Enable network communication features
         public int networkTimeoutMs = 30000; // Network operation timeout in milliseconds (default: 30 seconds)
-
-        // === GPU/OpenCL Configuration ===
-        public boolean enableGpuAcceleration = true; // Enable GPU acceleration when available
-        public String preferredGpuBackend = GpuBackendPreference.VULKAN_PREFERRED.name(); // Preferred compute backend routing policy
-        public boolean openclForced = false; // Force OpenCL usage even for small tasks
-        public boolean gpuDebugLogging = false; // Enable detailed GPU operation logging
-        public String vulkanDeviceId = "auto"; // Vulkan device selection ("auto" picks the best Vulkan-capable GPU)
-        public String openclDeviceId = "auto"; // OpenCL device selection ("auto" picks the fastest detected GPU)
 
         // Task Processing Configuration
         public int taskQueueSize = 1000; // Maximum queued tasks before rejection
@@ -122,9 +113,6 @@ public class MultithreadingConfig {
         public boolean experimentalPredictiveScaling = false; // Experimental predictive thread scaling
     }
 
-    public static boolean isGpuAccelerationEnabled() {
-        return CONFIG == null || CONFIG.enableGpuAcceleration;
-    }
     /**
      * Handles loading or creating the configuration file.
      * If a config file already exists, it attempts to load and parse it.
@@ -232,14 +220,12 @@ public class MultithreadingConfig {
                         if (CONFIG != null) {
                             validateAndSetDefaults(CONFIG, detectedServer);
                             log.info("Loaded " + (boxedFirst ? "boxed" : "flat") + " configuration from " + path);
-                            logGpuConfiguration(log);
                             return CONFIG;
                         }
                         CONFIG = boxedFirst ? parseFlatConfig(jsonData) : parseBoxedConfig(jsonData);
                         if (CONFIG != null) {
                             validateAndSetDefaults(CONFIG, detectedServer);
                             log.info("Loaded " + (boxedFirst ? "flat" : "boxed") + " configuration from " + path);
-                            logGpuConfiguration(log);
                             return CONFIG;
                         }
                     }
@@ -265,20 +251,7 @@ public class MultithreadingConfig {
         }
 
         log.info("Final config loaded: developerDashboard=" + CONFIG.developerDashboard + ", developerMode=" + CONFIG.developerMode + ", port=" + CONFIG.developerDashboardPort + ", host=" + CONFIG.developerDashboardHost);
-        logGpuConfiguration(log);
         return CONFIG;
-    }
-
-    private static void logGpuConfiguration(Logger log) {
-        Config config = CONFIG;
-        if (config == null) {
-            return;
-        }
-        log.info("Quantified GPU config: enabled=" + config.enableGpuAcceleration
-            + ", preferredBackend=" + config.preferredGpuBackend
-            + ", vulkanDevice=" + config.vulkanDeviceId
-            + ", openclDevice=" + config.openclDeviceId
-            + ", forceOpenCL=" + config.openclForced);
     }
 
     private static void validateAndSetDefaults(Config config, boolean isServer) {
@@ -318,11 +291,6 @@ public class MultithreadingConfig {
                             if (legacyData.has("developerDashboardUsername")) newConfig.developerDashboardUsername = legacyData.get("developerDashboardUsername").getAsString();
                             if (legacyData.has("developerDashboardPassword")) newConfig.developerDashboardPassword = legacyData.get("developerDashboardPassword").getAsString();
                             if (legacyData.has("developerStressProfile")) newConfig.developerStressProfile = legacyData.get("developerStressProfile").getAsString();
-                            if (legacyData.has("enableGpuAcceleration")) newConfig.enableGpuAcceleration = legacyData.get("enableGpuAcceleration").getAsBoolean();
-                            if (legacyData.has("preferredGpuBackend")) newConfig.preferredGpuBackend = legacyData.get("preferredGpuBackend").getAsString();
-                            if (legacyData.has("openclForced")) newConfig.openclForced = legacyData.get("openclForced").getAsBoolean();
-                            if (legacyData.has("vulkanDeviceId")) newConfig.vulkanDeviceId = legacyData.get("vulkanDeviceId").getAsString();
-                            if (legacyData.has("openclDeviceId")) newConfig.openclDeviceId = legacyData.get("openclDeviceId").getAsString();
                         } else {
                             // Nested format migration (from older nested versions)
                             if (legacyData.has("networking") && legacyData.get("networking").isJsonObject()) {
@@ -346,14 +314,6 @@ public class MultithreadingConfig {
                             if (legacyData.has("stressTesting") && legacyData.get("stressTesting").isJsonObject()) {
                                 com.google.gson.JsonObject stress = legacyData.get("stressTesting").getAsJsonObject();
                                 if (stress.has("developerStressProfile")) newConfig.developerStressProfile = stress.get("developerStressProfile").getAsString();
-                            }
-                            if (legacyData.has("gpu") && legacyData.get("gpu").isJsonObject()) {
-                                com.google.gson.JsonObject gpu = legacyData.get("gpu").getAsJsonObject();
-                                if (gpu.has("enableGpuAcceleration")) newConfig.enableGpuAcceleration = gpu.get("enableGpuAcceleration").getAsBoolean();
-                                if (gpu.has("preferredGpuBackend")) newConfig.preferredGpuBackend = gpu.get("preferredGpuBackend").getAsString();
-                                if (gpu.has("openclForced")) newConfig.openclForced = gpu.get("openclForced").getAsBoolean();
-                                if (gpu.has("vulkanDeviceId")) newConfig.vulkanDeviceId = gpu.get("vulkanDeviceId").getAsString();
-                                if (gpu.has("openclDeviceId")) newConfig.openclDeviceId = gpu.get("openclDeviceId").getAsString();
                             }
                         }
 
@@ -509,7 +469,7 @@ public class MultithreadingConfig {
             return false;
         }
         String[] groupKeys = {
-            "general", "networking", "gpu", "taskProcessing", "developerFeatures",
+            "general", "networking", "taskProcessing", "developerFeatures",
             "developerDashboard", "stressTesting", "monitoring", "security", "debug",
             "fixes", "experimental", "parallel"
         };
@@ -532,13 +492,6 @@ public class MultithreadingConfig {
 
             config.enableNetworking = extractBoxedBoolean(jsonData, "enableNetworking", config.enableNetworking);
             config.networkTimeoutMs = extractBoxedInt(jsonData, "networkTimeoutMs", config.networkTimeoutMs);
-
-            config.enableGpuAcceleration = extractBoxedBoolean(jsonData, "enableGpuAcceleration", config.enableGpuAcceleration);
-            config.preferredGpuBackend = extractBoxedString(jsonData, "preferredGpuBackend", config.preferredGpuBackend);
-            config.openclForced = extractBoxedBoolean(jsonData, "openclForced", config.openclForced);
-            config.gpuDebugLogging = extractBoxedBoolean(jsonData, "gpuDebugLogging", config.gpuDebugLogging);
-            config.vulkanDeviceId = extractBoxedString(jsonData, "vulkanDeviceId", config.vulkanDeviceId);
-            config.openclDeviceId = extractBoxedString(jsonData, "openclDeviceId", config.openclDeviceId);
 
             config.taskQueueSize = extractBoxedInt(jsonData, "taskQueueSize", config.taskQueueSize);
             config.taskTimeoutMs = extractBoxedLong(jsonData, "taskTimeoutMs", config.taskTimeoutMs);
@@ -614,17 +567,6 @@ public class MultithreadingConfig {
                 com.google.gson.JsonObject networking = jsonData.get("networking").getAsJsonObject();
                 config.enableNetworking = extractBoxedBoolean(networking, "enableNetworking", config.enableNetworking);
                 config.networkTimeoutMs = extractBoxedInt(networking, "networkTimeoutMs", config.networkTimeoutMs);
-            }
-
-            // Parse GPU settings
-            if (jsonData.has("gpu") && jsonData.get("gpu").isJsonObject()) {
-                com.google.gson.JsonObject gpu = jsonData.get("gpu").getAsJsonObject();
-                config.enableGpuAcceleration = extractBoxedBoolean(gpu, "enableGpuAcceleration", config.enableGpuAcceleration);
-                config.preferredGpuBackend = extractBoxedString(gpu, "preferredGpuBackend", config.preferredGpuBackend);
-                config.openclForced = extractBoxedBoolean(gpu, "openclForced", config.openclForced);
-                config.gpuDebugLogging = extractBoxedBoolean(gpu, "gpuDebugLogging", config.gpuDebugLogging);
-                config.vulkanDeviceId = extractBoxedString(gpu, "vulkanDeviceId", config.vulkanDeviceId);
-                config.openclDeviceId = extractBoxedString(gpu, "openclDeviceId", config.openclDeviceId);
             }
 
             // Parse task processing settings
@@ -805,12 +747,6 @@ public class MultithreadingConfig {
         describeField(comments, labels, "logLevel", "Log Level", "Choose how chatty the logger should be (TRACE, DEBUG, INFO, WARN, ERROR).");
         describeField(comments, labels, "enableNetworking", "Networking Support", "Allow the API to talk to remote services or other mods.");
         describeField(comments, labels, "networkTimeoutMs", "Network Timeout", "How long to wait (in ms) before a network request is considered dead.");
-        describeField(comments, labels, "enableGpuAcceleration", "GPU Acceleration", "Let Quantified push compatible workloads onto the GPU whenever possible.");
-        describeField(comments, labels, "preferredGpuBackend", "Preferred GPU Backend", "Choose how Quantified routes generic GPU work: Vulkan-first, OpenCL-first, strict backend requirements, or CPU-only.");
-        describeField(comments, labels, "openclForced", "Force OpenCL", "Always route compute through OpenCL even when the CPU would normally be chosen.");
-        describeField(comments, labels, "gpuDebugLogging", "GPU Debug Logging", "Emit detailed OpenCL/GPU traces to help troubleshoot rendering or compute issues.");
-        describeField(comments, labels, "vulkanDeviceId", "Vulkan Device", "Select which Vulkan device to use. Use auto to let Quantified pick the best Vulkan compute GPU.");
-        describeField(comments, labels, "openclDeviceId", "OpenCL Device", "Select which OpenCL device to use. Use auto to let Quantified pick the fastest GPU.");
         describeField(comments, labels, "parallelMaxThreads", "Parallel Threads", "Upper bound for threads dedicated to the parallel compute pool.");
         describeField(comments, labels, "parallelQueueLimit", "Parallel Queue Limit", "Maximum number of queued parallel slices across all mods.");
         describeField(comments, labels, "parallelMaxSlicesPerMod", "Parallel Slices Per Mod", "Per-mod ceiling for simultaneously running slices.");
@@ -854,7 +790,6 @@ public class MultithreadingConfig {
         java.util.LinkedHashMap<String, String[]> groups = new java.util.LinkedHashMap<>();
         groups.put("General Settings", new String[]{"logToConsole", "logLevel"});
         groups.put("Networking Configuration", new String[]{"enableNetworking", "networkTimeoutMs"});
-        groups.put("GPU / Compute", new String[]{"enableGpuAcceleration", "preferredGpuBackend", "vulkanDeviceId", "openclDeviceId", "openclForced", "gpuDebugLogging"});
         groups.put("Parallel Execution", new String[]{"parallelMaxThreads", "parallelQueueLimit", "parallelMaxSlicesPerMod", "parallelFailurePolicy"});
         groups.put("Task Processing", new String[]{"taskQueueSize", "taskTimeoutMs"});
         groups.put("Developer Features", new String[]{"developerMode", "developerTimeline", "developerReplay", "developerStressTest", "developerModSpotlight"});

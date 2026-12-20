@@ -194,8 +194,7 @@ public class IntelligentScheduler {
 
     public record ResourceRequirements(
         long estimatedMemoryBytes,
-        int estimatedCpuUnits,
-        boolean requiresGpu
+        int estimatedCpuUnits
     ) {}
 
     private static class ScheduledTask<T> {
@@ -301,7 +300,7 @@ public class IntelligentScheduler {
         submitTask(modId, taskName, () -> {
             task.run();
             return null;
-        }, priority, new ResourceRequirements(1024 * 1024, 1, false)); // Default requirements
+        }, priority, new ResourceRequirements(1024 * 1024, 1)); // Default requirements
     }
 
     public void submitTask(String taskName, Runnable task, String modId) {

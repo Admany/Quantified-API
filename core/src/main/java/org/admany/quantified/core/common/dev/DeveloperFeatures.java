@@ -2,6 +2,7 @@ package org.admany.quantified.core.common.dev;
 
 import org.admany.quantified.core.common.config.MultithreadingConfig;
 import org.admany.quantified.core.common.dev.web.DeveloperDashboardServer;
+import org.admany.quantified.core.common.util.RuntimeEnvironment;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
@@ -34,23 +35,23 @@ public final class DeveloperFeatures {
     }
 
     public static boolean isDeveloperModeEnabled() {
-        return developerMode.get();
+        return developerMode.get() && RuntimeEnvironment.androidDeveloperToolsAllowed();
     }
 
     public static boolean isTimelineEnabled() {
-        return developerMode.get() && timelineEnabled.get();
+        return isDeveloperModeEnabled() && timelineEnabled.get();
     }
 
     public static boolean isReplayEnabled() {
-        return developerMode.get() && replayEnabled.get();
+        return isDeveloperModeEnabled() && replayEnabled.get();
     }
 
     public static boolean isAutoHintsEnabled() {
-        return developerMode.get();
+        return isDeveloperModeEnabled();
     }
 
     public static boolean isStressTestEnabled() {
-        return developerMode.get() && stressTestEnabled.get();
+        return isDeveloperModeEnabled() && stressTestEnabled.get();
     }
 
     public static StressTestController.StressTestProfile getStressTestProfile() {
@@ -58,16 +59,17 @@ public final class DeveloperFeatures {
     }
 
     public static boolean isModSpotlightEnabled() {
-        return developerMode.get() && modSpotlightEnabled.get();
+        return isDeveloperModeEnabled() && modSpotlightEnabled.get();
     }
 
     public static boolean isDashboardEnabled() {
-        return dashboardEnabled.get();
+        return dashboardEnabled.get() && RuntimeEnvironment.androidDeveloperToolsAllowed();
     }
 
     public static boolean isOverlaySamplingActive() {
-        return dashboardEnabled.get()
-            || (developerMode.get() && (timelineEnabled.get() || replayEnabled.get() || modSpotlightEnabled.get()));
+        return RuntimeEnvironment.androidDeveloperToolsAllowed()
+            && (dashboardEnabled.get()
+                || (developerMode.get() && (timelineEnabled.get() || replayEnabled.get() || modSpotlightEnabled.get())));
     }
 
     public static void setDeveloperMode(boolean enabled, boolean persist) {
@@ -181,29 +183,6 @@ public final class DeveloperFeatures {
             MultithreadingConfig.writePrettyJsonConfig(MultithreadingConfig.CONFIG);
         }
         applyDashboardState();
-    }
-
-    public static java.util.concurrent.CompletableFuture<Boolean> runOpenCLProbe() {
-        if (!isDeveloperModeEnabled()) {
-            java.util.concurrent.CompletableFuture<Boolean> f = new java.util.concurrent.CompletableFuture<>();
-            f.completeExceptionally(new IllegalStateException("Developer mode is not enabled"));
-            return f;
-        }
-        return org.admany.quantified.core.common.opencl.core.OpenCLManager.forceProbe();
-    }
-
-    public static java.util.concurrent.CompletableFuture<Boolean> runVulkanProbe() {
-        if (!isDeveloperModeEnabled()) {
-            java.util.concurrent.CompletableFuture<Boolean> f = new java.util.concurrent.CompletableFuture<>();
-            f.completeExceptionally(new IllegalStateException("Developer mode is not enabled"));
-            return f;
-        }
-        if (!org.admany.quantified.core.common.gpu.backend.VulkanRuntime.hasProbeRuntime()) {
-            java.util.concurrent.CompletableFuture<Boolean> f = new java.util.concurrent.CompletableFuture<>();
-            f.completeExceptionally(new IllegalStateException("No in-process LWJGL Vulkan classes or embedded Vulkan probe bundle are present"));
-            return f;
-        }
-        return org.admany.quantified.core.common.vulkan.core.VulkanManager.forceProbe();
     }
 
     private static StressTestController.StressTestProfile parseProfile(String raw) {

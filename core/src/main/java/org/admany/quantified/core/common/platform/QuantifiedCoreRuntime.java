@@ -14,18 +14,12 @@ import org.admany.quantified.core.common.dev.DeveloperFeatures;
 import org.admany.quantified.core.common.dev.DeveloperOverlayManager;
 import org.admany.quantified.core.common.dev.StressTestController;
 import org.admany.quantified.core.common.dev.web.DeveloperDashboardServer;
-import org.admany.quantified.core.common.gpu.backend.VulkanProbeScheduler;
-import org.admany.quantified.core.common.gpu.backend.VulkanRuntime;
 import org.admany.quantified.core.common.network.NetworkManager;
-import org.admany.quantified.core.common.opencl.core.OpenCLManager;
-import org.admany.quantified.core.common.opencl.gpu.AsyncProbeScheduler;
 import org.admany.quantified.core.common.telemetry.TelemetryService;
 import org.admany.quantified.core.common.threading.core.MainThreadExecutor;
 import org.admany.quantified.core.common.threading.core.WorkerClassLoaderContext;
-import org.admany.quantified.core.common.util.LwjglRuntimeTuning;
 import org.admany.quantified.core.common.util.QuantifiedConnectionListener;
 import org.admany.quantified.core.common.util.QuantifiedPaths;
-import org.admany.quantified.core.common.vulkan.core.VulkanManager;
 import org.slf4j.Logger;
 
 import java.nio.file.Path;
@@ -48,8 +42,6 @@ public final class QuantifiedCoreRuntime {
 
     private static volatile ScheduledExecutorService coalescer;
     private static volatile NetworkManager networkManager;
-    private static volatile boolean gpuNameUpdated;
-    private static volatile boolean clientWorldProbeTriggered;
 
     private QuantifiedCoreRuntime() {
     }
@@ -100,10 +92,6 @@ public final class QuantifiedCoreRuntime {
             }
         });
 
-        int lwjglStackSizeBytes = LwjglRuntimeTuning.ensureConfigured();
-        logger.info("Configured LWJGL stack size to {} MiB ({} bytes)",
-            lwjglStackSizeBytes / (1024 * 1024), lwjglStackSizeBytes);
-
         recordLog(logger, "[Quantified] Quantified API starting");
         MultithreadingConfig.initializeGlobals(logger);
         QuantifiedLogging.configure(logger, MultithreadingConfig.CONFIG);
@@ -137,10 +125,6 @@ public final class QuantifiedCoreRuntime {
         DiskCacheManager.initialize();
         TelemetryService.start();
 
-        logger.debug("[Quantified] Quantified GPU Acceleration Starting");
-        DeveloperOverlayManager.recordApiLog("[Quantified] Quantified GPU Acceleration Starting");
-        initializeGpuBackends(logger);
-
         if (MultithreadingConfig.CONFIG.enableNetworking) {
             networkManager = new NetworkManager();
             networkManager.initialize();
@@ -172,26 +156,6 @@ public final class QuantifiedCoreRuntime {
 
     public static void onClientSetup(Logger logger) {
         LegacyApiClientNotifier.initialize(logger);
-        if (!MultithreadingConfig.isGpuAccelerationEnabled()) {
-            if (logger != null) {
-                logger.debug("Quantified client GPU probes skipped because GPU acceleration is disabled.");
-            }
-            return;
-        }
-        AsyncProbeScheduler.triggerProbe("client-setup");
-        VulkanProbeScheduler.triggerProbe("client-setup");
-        if (logger != null) {
-            logger.debug("Quantified client GPU probes triggered.");
-        }
-    }
-
-    public static void onRenderTickStart(Logger logger) {
-        if (!gpuNameUpdated) {
-            updateGpuNameFromOpenGl(logger);
-        }
-        if (!clientWorldProbeTriggered) {
-            triggerClientWorldProbe();
-        }
     }
 
     public static void onClientTickEnd(Logger logger) {
@@ -199,20 +163,10 @@ public final class QuantifiedCoreRuntime {
 
     public static void onServerStarting(Executor mainThreadExecutor) {
         MainThreadExecutor.install(mainThreadExecutor);
-        if (!MultithreadingConfig.isGpuAccelerationEnabled()) {
-            return;
-        }
-        AsyncProbeScheduler.triggerProbe("server-start");
-        VulkanProbeScheduler.triggerProbe("server-start");
     }
 
     public static void onServerStopping() {
         MainThreadExecutor.clear();
-        OpenCLManager.shutdown();
-        if (VulkanRuntime.hasBindings()) {
-            VulkanManager.shutdown();
-        }
-        VulkanProbeScheduler.reset();
         StressTestController.shutdown();
     }
 
@@ -221,20 +175,6 @@ public final class QuantifiedCoreRuntime {
             return;
         }
         MainThreadExecutor.clear();
-        try {
-            OpenCLManager.shutdown();
-        } catch (Throwable ignored) {
-        }
-        try {
-            if (VulkanRuntime.hasBindings()) {
-                VulkanManager.shutdown();
-            }
-        } catch (Throwable ignored) {
-        }
-        try {
-            VulkanProbeScheduler.reset();
-        } catch (Throwable ignored) {
-        }
         try {
             StressTestController.shutdown();
         } catch (Throwable ignored) {
@@ -248,7 +188,6 @@ public final class QuantifiedCoreRuntime {
         } catch (Throwable ignored) {
         }
     }
-
     public static NetworkManager getNetworkManager() {
         return networkManager;
     }
@@ -323,112 +262,10 @@ public final class QuantifiedCoreRuntime {
         DeveloperOverlayManager.addApiLog(rendered);
     }
 
-    private static void initializeGpuBackends(Logger logger) {
-        if (!MultithreadingConfig.isGpuAccelerationEnabled()) {
-            logger.info("GPU acceleration disabled in Quantified config; skipping OpenCL/Vulkan probes.");
-            DeveloperOverlayManager.recordApiLog("[Quantified] GPU acceleration disabled in config");
-            return;
-        }
-        try {
-            OpenCLManager.initialize();
-            logger.info("OpenCL initialization deferred to background probe.");
-            DeveloperOverlayManager.recordApiLog("[Quantified] OpenCL probe deferred (background)");
-        } catch (Exception e) {
-            logger.info("OpenCL acceleration not available: {}", e.getMessage());
-            DeveloperOverlayManager.recordApiLog("[Quantified] OpenCL not available: " + e.getMessage());
-        }
-        if (VulkanRuntime.hasProbeRuntime()) {
-            try {
-                VulkanProbeScheduler.scheduleBackgroundProbe();
-                VulkanRuntime.RuntimeMode runtimeMode = VulkanRuntime.runtimeMode();
-                if (runtimeMode == VulkanRuntime.RuntimeMode.IN_PROCESS) {
-                    logger.info("Vulkan initialization deferred to background probe (in-process runtime).");
-                    DeveloperOverlayManager.recordApiLog("[Quantified] Vulkan probe deferred (background, native runtime)");
-                } else if (runtimeMode == VulkanRuntime.RuntimeMode.ISOLATED) {
-                    logger.info("Vulkan initialization deferred to background probe (isolated bundled runtime for legacy Minecraft).");
-                    DeveloperOverlayManager.recordApiLog("[Quantified] Vulkan probe deferred (background, isolated legacy runtime)");
-                } else {
-                    logger.info("Vulkan initialization deferred to background probe.");
-                    DeveloperOverlayManager.recordApiLog("[Quantified] Vulkan probe deferred (background)");
-                }
-                DeveloperOverlayManager.recordApiLog("[Vulkan] Probe scheduler armed");
-            } catch (Throwable e) {
-                logger.info("Vulkan acceleration not available: {}", e.getMessage());
-                DeveloperOverlayManager.recordApiLog("[Quantified] Vulkan not available: " + e.getMessage());
-            }
-        } else {
-            logger.info("Vulkan acceleration not available: no in-process LWJGL Vulkan classes or embedded probe bundle present");
-            DeveloperOverlayManager.recordApiLog("[Quantified] Vulkan not available: no Vulkan probe runtime");
-        }
-    }
-
-    private static void updateGpuNameFromOpenGl(Logger logger) {
-        if (!PhysicalEnvironment.isClient()) {
-            gpuNameUpdated = true;
-            return;
-        }
-        if (!MultithreadingConfig.isGpuAccelerationEnabled()) {
-            gpuNameUpdated = true;
-            return;
-        }
-        try {
-            String renderer = org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER);
-            if (renderer == null || renderer.isBlank()) {
-                return;
-            }
-            OpenCLManager.updateDeviceName(renderer);
-            if (logger != null) {
-                logger.debug("Updated GPU name from OpenGL: {}", renderer);
-            }
-            DeveloperOverlayManager.recordApiLog("[OpenCL] GPU detected: " + renderer);
-
-            AsyncProbeScheduler.triggerProbe("opengl-ready:" + renderer);
-            DeveloperOverlayManager.recordApiLog("[OpenCL] OpenCL probe triggered (OpenGL context ready)");
-            VulkanProbeScheduler.triggerRendererProbe(renderer);
-            DeveloperOverlayManager.recordApiLog("[Vulkan] Vulkan probe triggered (OpenGL context ready)");
-
-            gpuNameUpdated = true;
-        } catch (Exception ex) {
-            if (logger != null) {
-                logger.warn("Failed to get GPU name from OpenGL: {}", ex.getMessage());
-            }
-            DeveloperOverlayManager.recordApiLog("GPU detection failed: " + ex.getMessage());
-        }
-    }
-
-    private static void triggerClientWorldProbe() {
-        if (!PhysicalEnvironment.isClient()) {
-            clientWorldProbeTriggered = true;
-            return;
-        }
-        if (!MultithreadingConfig.isGpuAccelerationEnabled()) {
-            clientWorldProbeTriggered = true;
-            return;
-        }
-        try {
-            Class<?> minecraftClass = Class.forName("net.minecraft.client.Minecraft");
-            Object minecraft = minecraftClass.getMethod("getInstance").invoke(null);
-            Object level = minecraft != null ? minecraftClass.getField("level").get(minecraft) : null;
-            if (level == null) {
-                return;
-            }
-            Object dimension = level.getClass().getMethod("dimension").invoke(level);
-            Object location = dimension.getClass().getMethod("location").invoke(dimension);
-            String worldId = String.valueOf(location);
-            VulkanProbeScheduler.triggerWorldProbe(worldId);
-            DeveloperOverlayManager.recordApiLog("[Vulkan] Vulkan probe triggered (client world ready: " + worldId + ")");
-            clientWorldProbeTriggered = true;
-        } catch (Throwable ignored) {
-        }
-    }
-
     private static void forceInitializeApiClasses(Logger logger) {
         try {
             Class.forName("org.admany.quantified.api.QuantifiedAPI");
             Class.forName("org.admany.quantified.api.QuantifiedHandle");
-            Class.forName("org.admany.quantified.api.opencl.QuantifiedOpenCL");
-            Class.forName("org.admany.quantified.api.opencl.QuantifiedOpenCL$Builder");
-            Class.forName("org.admany.quantified.api.opencl.QuantifiedOpenCL$ApiOpenClTask");
             Class.forName("org.admany.quantified.api.model.QuantifiedHybrid");
             Class.forName("org.admany.quantified.api.model.QuantifiedPacket");
             Class.forName("org.admany.quantified.api.model.QuantifiedStats");
@@ -449,9 +286,8 @@ public final class QuantifiedCoreRuntime {
             Class.forName("org.admany.quantified.core.common.network.transport.TcpTransport");
             Class.forName("org.admany.quantified.core.common.network.transport.TcpServer");
 
-            forceInitializeOpenClClasses(logger);
-            forceInitializeVulkanClasses(logger);
-
+            Class.forName("org.admany.quantified.core.common.util.TaskScheduler");
+            Class.forName("org.admany.quantified.core.common.util.QuantifiedConnectionListener");
             logger.info("All Quantified API classes successfully initialized.");
             DeveloperOverlayManager.recordApiLog("[Quantified] API classes initialized successfully");
         } catch (ClassNotFoundException e) {
@@ -460,58 +296,6 @@ public final class QuantifiedCoreRuntime {
         } catch (Exception e) {
             logger.error("Unexpected error during API class initialization: " + e.getMessage(), e);
             DeveloperOverlayManager.recordApiLog("[Quantified] API class initialization error: " + e.getMessage());
-        }
-    }
-
-    private static void forceInitializeOpenClClasses(Logger logger) {
-        try {
-            Class.forName("org.admany.quantified.core.common.opencl.core.OpenCLManager");
-            Class.forName("org.admany.quantified.core.common.opencl.core.OpenCLTask");
-            Class.forName("org.admany.quantified.core.common.opencl.core.OpenCLContext");
-            Class.forName("org.admany.quantified.core.common.opencl.gpu.AsyncProbeScheduler");
-            Class.forName("org.admany.quantified.core.common.opencl.gpu.GPUDetector");
-            Class.forName("org.admany.quantified.core.common.opencl.gpu.GPUMonitor");
-            Class.forName("org.admany.quantified.core.common.opencl.gpu.HardwareDetector");
-            Class.forName("org.admany.quantified.core.common.opencl.core.OpenCLRuntime");
-            Class.forName("org.admany.quantified.core.common.opencl.util.NativeLibraryExtractor");
-            Class.forName("org.admany.quantified.core.common.util.TaskScheduler");
-            Class.forName("org.admany.quantified.core.common.util.TaskScheduler$ResourceHint");
-            Class.forName("org.admany.quantified.core.common.util.TaskScheduler$TaskBatchItem");
-            Class.forName("org.admany.quantified.core.common.util.QuantifiedConnectionListener");
-            logger.debug("OpenCL core classes loaded successfully.");
-            DeveloperOverlayManager.recordApiLog("[Quantified] OpenCL core classes loaded");
-        } catch (ClassNotFoundException e) {
-            logger.info("OpenCL core classes not available: {}", e.getMessage());
-            DeveloperOverlayManager.recordApiLog("[Quantified] OpenCL core classes missing - OpenCL backend unavailable");
-        }
-    }
-
-    private static void forceInitializeVulkanClasses(Logger logger) {
-        if (!VulkanRuntime.hasProbeRuntime()) {
-            logger.info("Vulkan core classes not available: no in-process LWJGL Vulkan classes or embedded probe bundle present");
-            DeveloperOverlayManager.recordApiLog("[Quantified] Vulkan core classes missing - Vulkan backend unavailable");
-            return;
-        }
-        try {
-            Class.forName("org.admany.quantified.api.vulkan.QuantifiedVulkan");
-            Class.forName("org.admany.quantified.core.common.gpu.backend.VulkanRuntime");
-            Class.forName("org.admany.quantified.core.common.gpu.backend.VulkanProbeScheduler");
-            if (VulkanRuntime.hasBindings()) {
-                Class.forName("org.admany.quantified.core.common.vulkan.core.VulkanManager");
-                Class.forName("org.admany.quantified.core.common.vulkan.core.VulkanContext");
-                logger.debug("Vulkan core classes loaded successfully.");
-                DeveloperOverlayManager.recordApiLog("[Quantified] Vulkan core classes loaded");
-            } else if (VulkanRuntime.runtimeMode() == VulkanRuntime.RuntimeMode.ISOLATED) {
-                Class.forName("org.admany.quantified.core.common.vulkan.core.VulkanIsolatedExecutor");
-                logger.info("Vulkan isolated runtime classes loaded successfully for legacy Minecraft.");
-                DeveloperOverlayManager.recordApiLog("[Quantified] Vulkan isolated runtime loaded for legacy Minecraft");
-            } else {
-                logger.info("Vulkan probe bundle loaded, but no executable Vulkan runtime is currently available.");
-                DeveloperOverlayManager.recordApiLog("[Quantified] Vulkan probe bundle loaded without executable runtime");
-            }
-        } catch (Throwable e) {
-            logger.info("Vulkan core classes not available: {}", e.getMessage());
-            DeveloperOverlayManager.recordApiLog("[Quantified] Vulkan core classes missing - Vulkan backend unavailable");
         }
     }
 

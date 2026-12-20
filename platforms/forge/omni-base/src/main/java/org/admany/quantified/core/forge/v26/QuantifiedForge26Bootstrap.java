@@ -46,10 +46,6 @@ public final class QuantifiedForge26Bootstrap {
 
     private static void onClientSetup(Object event) {
         QuantifiedCoreRuntime.onClientSetup(LOGGER);
-        installStaticBusListener(
-            "net.minecraftforge.event.TickEvent$RenderTickEvent$Pre",
-            ignored -> QuantifiedCoreRuntime.onRenderTickStart(LOGGER)
-        );
     }
 
     private static void onServerStarting(Object event) {

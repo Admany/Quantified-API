@@ -1,6 +1,5 @@
 package org.admany.quantified.core.fabric.legacy;
 
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.command.v1.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
@@ -17,7 +16,6 @@ public final class FabricLegacyEntrypoint {
     }
 
     public static void startMain() {
-        org.admany.quantified.core.common.util.LwjglRuntimeTuning.ensureConfigured();
         FabricLoader loader = FabricLoader.getInstance();
         QuantifiedCoreRuntime.bootstrap(
             LOGGER,
@@ -35,6 +33,5 @@ public final class FabricLegacyEntrypoint {
 
     public static void startClient() {
         QuantifiedCoreRuntime.onClientSetup(LOGGER);
-        ClientTickEvents.START_CLIENT_TICK.register(client -> QuantifiedCoreRuntime.onRenderTickStart(LOGGER));
     }
 }
