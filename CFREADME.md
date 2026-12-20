@@ -67,7 +67,7 @@ You can enable it through config or with <code>/quantified webpanel</code>.
 <div style="border:1px solid #8d6e63;padding:20px;margin-top:20px;border-radius:10px">
 <p style="font-size:18px;color:#d7ccc8;margin-top:0">《▒ Licensing and support ▒》</p>
 <p>
-Licensed under BRSSLA V1.5 which is free for personal and non commercial use.
+Licensed under BRSSLA V2.2.0 which is free for personal and non commercial use. Full terms are in the LICENSE file.
 </p>
 <p style="color:#d7ccc8;font-weight:bold">
 Mod Developers who include Quantified API as a dependency automatically gain Commercial Rights for their mod.
